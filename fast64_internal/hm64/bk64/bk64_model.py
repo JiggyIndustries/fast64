@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import re
 import struct
 
 import numpy
@@ -57,6 +58,8 @@ from .bk64_constants import (
     MIP_TEXTURE_DIM,
     NO_PARENT,
     otr_header,
+    PLAYER_MODEL_IDS,
+    PLAYER_SPHERE_REFPOINTS,
     RT_BK_MODEL,
     RT_BLOB,
     RT_VERTEX,
@@ -895,6 +898,21 @@ def _warn_reflective(mesh_objects, geo_type: int, warnings):
         warnings.append(
             "These reflect and read Shade Color, which comes out black with no lights loaded. Alpha can "
             f"still read Shade. Combine Texture 0 alone for color instead:\n  {listed}"
+        )
+
+
+def _warn_player_refpoints(resource_path: str, records, warnings):
+    """Warn when a stand-in for one of Banjo's models lacks a reference point his collision spheres sit on"""
+    found = re.search(r"ASSET_([0-9A-Fa-f]+)_", resource_path)
+    if found is None or int(found.group(1), 16) not in PLAYER_MODEL_IDS:
+        return
+    present = {point[1] for point in layout_refpoints(records)}
+    missing = [str(slot) for slot in PLAYER_SPHERE_REFPOINTS if slot not in present]
+    if missing:
+        warnings.append(
+            f"This stands in for one of Banjo's models and has no Reference Point in slot {' or '.join(missing)}, "
+            "so enemies pass through the player and raised notes stay out of reach. Put slot 1 about two thirds "
+            "of the way up and slot 2 near the bottom."
         )
 
 
@@ -1984,6 +2002,7 @@ def export_bk64_model(context, root_obj, settings, shapes=None, collision_only=N
             for point in layout_refpoints(imported_layout or []):
                 if point[1] not in emitted:
                     records.append(point)
+        _warn_player_refpoints(settings.name, records, settings.warnings)
         stored_grid = next(
             (
                 unpack_collision_grid(obj[COLLISION_GRID_PROP])

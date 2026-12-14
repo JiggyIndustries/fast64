@@ -104,6 +104,9 @@ GEO_LOD_SIZE = 32  # two distances, a f32 point and the branch
 GEO_DRAWDIST_SIZE = 24  # a s16 box and the branch, padded from 22
 GEO_SORT_SIZE = 40  # two f32 points, flags and two branches
 
+PLAYER_MODEL_IDS = frozenset((0x34D, 0x34E, 0x34F, 0x359, 0x362, 0x36F, 0x374))  # Banjo and his transformations
+PLAYER_SPHERE_REFPOINTS = (1, 2)  # the player's collision spheres sit on these
+
 MAX_APPENDAGE_ID = 0x29  # the visibility table is 0x2A entries, and SELECTOR treats 0 as unset
 MAX_BONE_NESTING = 9  # the RSP's modelview stack holds ten, and no vanilla layout nests past this
 
