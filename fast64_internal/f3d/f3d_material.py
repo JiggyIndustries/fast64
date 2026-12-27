@@ -1,3 +1,4 @@
+import ast
 import logging
 import bpy, os
 from bpy.types import (
@@ -2192,9 +2193,16 @@ def update_preset_manual_v4(material, preset):
 
 
 def material_apply_preset(material, filepath):
+    with open(filepath, encoding="utf-8") as preset:
+        statements = ast.parse(preset.read(), filepath).body
     material.f3d_update_flag = True
+    namespace = {}
     with bpy.context.temp_override(material=material):
-        bpy.ops.script.execute_preset(filepath=filepath, menu_idname="MATERIAL_MT_f3d_presets")
+        for statement in statements:
+            try:
+                exec(compile(ast.Module([statement], []), filepath, "exec"), namespace)
+            except AttributeError:
+                pass
 
     # Since the material preset is executed under f3d_update_flag,
     # it setting the rendermode presets does not propagate to the individual
