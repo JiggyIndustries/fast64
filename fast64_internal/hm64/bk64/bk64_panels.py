@@ -121,6 +121,7 @@ class BK64_SettingsPanel(BK64_Panel):
                 col,
                 context,
                 "Pack the folder with: torch pack <folder> <name>.o2r o2r",
+                "Lighthouse also loads an unpacked folder inside mods.",
             )
 
 

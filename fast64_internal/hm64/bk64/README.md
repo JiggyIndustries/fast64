@@ -41,7 +41,7 @@ Blender To BK Scale converts Blender units to BK units, and defaults to 100 as i
 
 Animation Scale multiplies the translation channel of any animation played on the model. It only matters for animated models, where either importer fills it in for you when replacing a vanilla model.
 
-Resource Path is where the model is stored inside the archive. Use anything you like for a new model, or a vanilla model's own path to replace it.
+Resource Path is where the model is stored inside the archive. Use anything you like for a new model, or a vanilla model's path under `alt/` to replace it.
 
 ### Materials
 Materials must be **2 cycle**. Every model the game draws is set up in 2 cycle mode, and the render modes it provides put the real blending in the second cycle. A 1 cycle material never reaches that second cycle. It draws with the pass-through blender the table puts in the first, and anything meant to be see-through comes out solid. Materials created while in BK64 mode are 2 cycle already, so this only comes up on a mesh brought in from elsewhere, where 1 cycle presets are common. The export fails and lists any that aren't. "Promote Materials To 2 Cycle" converts every material on the selected mesh at once. The second cycle it adds only passes the first cycle's result through, leaving what you set up in the first alone and nothing new to configure.
@@ -195,7 +195,7 @@ Hold Unanimated Bones, on by default, writes one resting key for every bone the 
 
 An animation loops by returning to progress zero. For anything that repeats, make the last frame's pose match the first.
 
-"Export All Actions" writes every action in the file that has a curve on a bone of the selected armature, each named after the action and placed in the same folder as the Animation Path. Name the actions after the assets they replace to export a whole character's animation set at once. An action belonging to another rig is skipped, not exported as a model standing still.
+"Export All Actions" writes every action in the file that has a curve on a bone of the selected armature, each named after the action and placed in the same folder as the Animation Path. Name the actions after the assets they replace to export a whole character's animation set at once. For Lighthouse, a replacement goes under `alt/`, for example `alt/assets/anim/ASSET_8_BSJUMP`. An action belonging to another rig is skipped, not exported as a model standing still.
 
 ### Collision
 Scenery carries collision, characters don't.
@@ -296,7 +296,7 @@ To stand in for a vanilla model, your bone table needs to carry the bone IDs tha
 1. Set Model File to a model resource extracted from `bk.o2r`, then click "Import BK Model" to bring the original in, or "Import BK Skeleton" for the bones alone. Either way you get an armature with every bone's rest position, ID and parent, and Animation Scale filled in from that model.
     - Bone Length only affects how the bones are drawn in the viewport.
 2. Fit your mesh to the imported armature and weight it to those bones.
-3. Set Resource Path to the vanilla model's own path, for example `assets/model/ASSET_3C0_JINJO_BLUE`.
+3. Set Resource Path to the vanilla model's path under `alt/`, for example `alt/assets/model/ASSET_3C0_JINJO_BLUE`. Lighthouse loads it in place of the original while Alternate Assets is on.
 4. Export, pack, and drop the archive in the `mods` folder.
 
 An actor whose model has a mesh list builds from it the moment it spawns, without checking. A stand-in that carries none crashes instead of just looking wrong. Keep the mesh groups the import creates and put your own geometry in them. Tee-hee, Mutie Snippet and the Twinklies are among these.
@@ -318,7 +318,7 @@ The exporter writes loose resources into Export Folder. Turn that folder into an
 torch pack <export folder> <name>.o2r o2r
 ```
 
-Drop the resulting `.o2r` in Lighthouse's `mods` folder.
+Drop the resulting `.o2r` in Lighthouse's `mods` folder. While testing you can skip the packing: Lighthouse also loads an unpacked folder inside `mods`.
 
 ### What Doesn't Come Back
 Cull spheres, geo command 0x0E, are the one part of the format read past and not kept. They skip whatever hangs off them while the sphere is off screen. The import keeps the geometry under one but flattens the sphere away, and a model carrying one exports without it. Only ASSET_88E_CLANKER_CHAIN has any, and losing them draws the same picture for slightly more work. Use Draw Distance for a model of your own that needs culling.
