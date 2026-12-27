@@ -145,7 +145,7 @@ class AddonUpdaterInstallPopup(bpy.types.Operator):
         elif updater.update_ready:
             col = layout.column()
             col.scale_y = 0.7
-            col.label(text="Update {} ready!".format(updater.update_version),
+            col.label(text="Build {} is ready!".format(updater.update_version[0]),
                       icon="LOOP_FORWARDS")
             col.label(text="Choose 'Update Now' & press OK to install, ",
                       icon="BLANK1")
@@ -915,7 +915,7 @@ def update_settings_ui(self, context, element=None):
 
     elif updater.update_ready and updater.manual_only:
         col.scale_y = 2
-        dl_now_txt = "Download " + str(updater.update_version)
+        dl_now_txt = "Download build {}".format(updater.update_version[0])
         col.operator("wm.url_open",
                      text=dl_now_txt).url = updater.website
     else: # i.e. that updater.update_ready == False.
@@ -938,7 +938,7 @@ def update_settings_ui(self, context, element=None):
             sub_col.scale_y = 1
             split = sub_col.split(align=True)
             split.operator(AddonUpdaterUpdateNow.bl_idname,
-                        text=f"Update now to {updater.update_version} (Stable)")
+                        text=f"Update now to build {updater.update_version[0]}")
 
         col.operator(AddonUpdaterUpdateTarget.bl_idname,
                      text="(Re)install addon version")
