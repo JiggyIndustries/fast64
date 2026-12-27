@@ -6,7 +6,7 @@ from bpy.path import abspath
 
 from . import addon_updater_ops
 
-from .fast64_internal.utility import prop_split, multilineLabel, set_prop_if_in_data, Matrix4x4Property
+from .fast64_internal.utility import prop_split, set_prop_if_in_data, Matrix4x4Property
 
 from .fast64_internal.repo_settings import (
     draw_repo_settings,
@@ -97,13 +97,6 @@ class F3D_GlobalSettingsPanel(bpy.types.Panel):
         col.prop(scene, "saveTextures")
         if scene.saveTextures:
             col.prop(fast64_settings, "texture_name_includes_ci_format")
-        col.prop(scene, "exportInlineF3D", text="Bleed and Inline Material Exports")
-        if scene.exportInlineF3D:
-            multilineLabel(
-                col.box(),
-                "While inlining, all meshes will be restored to world default values.\n         You can configure these values in the world properties tab.",
-                icon="INFO",
-            )
         col.prop(scene, "ignoreTextureRestrictions")
         if scene.ignoreTextureRestrictions:
             col.box().label(text="Width/height must be < 1024. Must be png format.")
@@ -439,11 +432,6 @@ def register():
     )
     bpy.types.Scene.saveTextures = bpy.props.BoolProperty(name="Save Textures As PNGs (May Break CI Textures)")
     bpy.types.Scene.exportHiddenGeometry = bpy.props.BoolProperty(name="Export Hidden Geometry", default=True)
-    bpy.types.Scene.exportInlineF3D = bpy.props.BoolProperty(
-        name="Bleed and Inline Material Exports",
-        description="Inlines and bleeds materials in a single mesh. GeoLayout + Armature exports bleed over entire model",
-        default=False,
-    )
     bpy.types.Scene.blenderF3DScale = bpy.props.FloatProperty(
         name="F3D Blender Scale", default=100, update=on_update_render_settings
     )

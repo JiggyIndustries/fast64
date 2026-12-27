@@ -1,10 +1,9 @@
-from typing import Union, Optional, Callable, Any, List, TypeVar, Generic, cast
+from typing import Optional, Callable, Any, List, TypeVar, Generic
 from dataclasses import dataclass
 import functools
-import bpy, mathutils, os, re, copy, math
+import bpy, mathutils, copy, math
 from mathutils import Vector
 from math import ceil
-from bpy.utils import register_class, unregister_class
 
 from .f3d_enums import *
 from .f3d_material import (
@@ -17,7 +16,7 @@ from .f3d_material import (
 )
 from .f3d_texture_writer import MultitexManager, TileLoad, maybeSaveSingleLargeTextureSetup
 from .f3d_gbi import *
-from .f3d_bleed import BleedGraphics, get_geo_cmds
+from .f3d_bleed import get_geo_cmds
 
 from ..utility import *
 
@@ -83,14 +82,6 @@ def get_original_name(obj: bpy.types.Object):
     return getattr(obj, "original_name", obj.name)
 
 
-def getInfoDict(obj: bpy.types.Object, groupInfo: VG = None) -> MeshInfo[VG]:
-    try:
-        return getInfoDict_impl(obj, groupInfo)
-    except:
-        print(f"Error in getInfoDict_impl(obj name = {get_original_name(obj)!r})")
-        raise
-
-
 def check_face_materials(
     obj_name: str,
     material_slots: "bpy.types.bpy_prop_collection[bpy.types.MaterialSlot]",
@@ -130,83 +121,6 @@ def check_face_materials(
                 f"Mesh object {obj_name} has faces"
                 f" assigned to a material which is not a F3D material: {material.name}"
             )
-
-
-def getInfoDict_impl(obj: bpy.types.Object, groupInfo: VG) -> MeshInfo[VG]:
-    mesh: bpy.types.Mesh = obj.data
-    material_slots = obj.material_slots
-    if len(mesh.materials) == 0 or len(material_slots) == 0:
-        raise PluginError(f"Mesh object {get_original_name(obj)} does not have any Fast3D materials.")
-
-    # check mesh.polygons, used by fixLargeUVs
-    check_face_materials(get_original_name(obj), material_slots, mesh.polygons)
-    fixLargeUVs(obj)
-
-    mesh.calc_loop_triangles()
-    # check mesh.loop_triangles (now that we computed them), used below
-    check_face_materials(get_original_name(obj), material_slots, mesh.loop_triangles)
-
-    # in blender version 4.1 func was removed, in 4.1+ normals are always calculated
-    if bpy.app.version < (4, 1, 0):
-        mesh.calc_normals_split()
-
-    infoDict = MeshInfo(groupInfo)
-
-    vertDict = infoDict.vert
-    edgeDict = infoDict.edge
-    f3dVertDict = infoDict.f3dVert
-    edgeValidDict = infoDict.edgeValid
-    validNeighborDict = infoDict.validNeighbors
-
-    uv_data: bpy.types.bpy_prop_collection | list[bpy.types.MeshUVLoop] = None
-    if len(obj.data.uv_layers) == 0:
-        uv_data = obj.data.uv_layers.new().data
-    else:
-        uv_data = None
-        for uv_layer in obj.data.uv_layers:
-            if uv_layer.name == "UVMap":
-                uv_data = uv_layer.data
-        if uv_data is None:
-            raise PluginError("Object '" + get_original_name(obj) + "' does not have a UV layer named 'UVMap.'")
-    for face in mesh.loop_triangles:
-        validNeighborDict[face] = []
-        material = obj.material_slots[face.material_index].material
-        if material is None:
-            raise PluginError(
-                f"There are some faces on your mesh object {get_original_name(obj)}"
-                " that are assigned to an empty material slot."
-            )
-        for vertIndex in face.vertices:
-            if vertIndex not in vertDict:
-                vertDict[vertIndex] = []
-            if face not in vertDict[vertIndex]:
-                vertDict[vertIndex].append(face)
-        for edgeKey in face.edge_keys:
-            if edgeKey not in edgeDict:
-                edgeDict[edgeKey] = []
-            if face not in edgeDict[edgeKey]:
-                edgeDict[edgeKey].append(face)
-
-        for loopIndex in face.loops:
-            convertInfo = LoopConvertInfo(uv_data, obj, obj.material_slots[face.material_index].material)
-            f3dVertDict[loopIndex] = getF3DVert(mesh.loops[loopIndex], face, convertInfo, mesh)
-    for face in mesh.loop_triangles:
-        for edgeKey in face.edge_keys:
-            for otherFace in edgeDict[edgeKey]:
-                if otherFace == face:
-                    continue
-                if (otherFace, face) not in edgeValidDict and (face, otherFace) not in edgeValidDict:
-                    edgeValid = (
-                        f3dVertDict[getLoopFromVert(edgeKey[0], face)]
-                        == f3dVertDict[getLoopFromVert(edgeKey[0], otherFace)]
-                        and f3dVertDict[getLoopFromVert(edgeKey[1], face)]
-                        == f3dVertDict[getLoopFromVert(edgeKey[1], otherFace)]
-                    )
-                    edgeValidDict[(otherFace, face)] = edgeValid
-                    if edgeValid:
-                        validNeighborDict[face].append(otherFace)
-                        validNeighborDict[otherFace].append(face)
-    return infoDict
 
 
 def getSTUVRepeats(tex_prop: "TextureProperty") -> tuple[float, float]:
@@ -417,98 +331,6 @@ def saveMeshWithLargeTexturesByFaces(
     return currentGroupIndex
 
 
-# Make sure to set original_name before calling this
-# used when duplicating an object
-def saveStaticModel(
-    triConverterInfo,
-    fModel: FModel,
-    obj,
-    transformMatrix,
-    ownerName: str,
-    convertTextureData,
-    revertMatAtEnd: bool,
-    drawLayerField,
-):
-    if len(obj.data.polygons) == 0:
-        return None
-
-    # checkForF3DMaterial(obj)
-
-    faces_by_mat = {}
-    for face in obj.data.loop_triangles:
-        if face.material_index not in faces_by_mat:
-            faces_by_mat[face.material_index] = []
-        faces_by_mat[face.material_index].append(face)
-
-    # sort by material slot
-    faces_by_mat = {
-        mat_index: faces_by_mat[mat_index]
-        for mat_index, _ in enumerate(obj.material_slots)
-        if mat_index in faces_by_mat
-    }
-
-    fMeshes: dict[str, FMesh] = {}
-    for material_index, faces in faces_by_mat.items():
-        material = obj.material_slots[material_index].material
-
-        if drawLayerField is not None and material.mat_ver > 3:
-            drawLayer = getattr(material.f3d_mat.draw_layer, drawLayerField)
-            drawLayerName = drawLayer
-        else:
-            drawLayer = fModel.getDrawLayerV3(obj)
-            drawLayerName = None
-
-        if drawLayer not in fMeshes:
-            fMesh = fModel.addMesh(obj.original_name, ownerName, drawLayerName, False, obj)
-            fMeshes[drawLayer] = fMesh
-
-            if obj.use_f3d_culling and not fModel.f3d.F3D_OLD_GBI:
-                addCullCommand(obj, fMesh, transformMatrix, fModel.matWriteMethod)
-        else:
-            fMesh = fMeshes[drawLayer]
-
-        checkForF3dMaterialInFaces(obj, material)
-        fMaterial, texDimensions = saveOrGetF3DMaterial(material, fModel, obj, drawLayer, convertTextureData)
-
-        if fMaterial.isTexLarge[0] or fMaterial.isTexLarge[1]:
-            saveMeshWithLargeTexturesByFaces(
-                material,
-                faces,
-                fModel,
-                fMesh,
-                obj,
-                drawLayer,
-                convertTextureData,
-                None,
-                triConverterInfo,
-                None,
-                None,
-                None,
-            )
-        else:
-            saveMeshByFaces(
-                material,
-                faces,
-                fModel,
-                fMesh,
-                obj,
-                drawLayer,
-                convertTextureData,
-                None,
-                triConverterInfo,
-                None,
-                None,
-                None,
-            )
-
-    for drawLayer, fMesh in fMeshes.items():
-        if revertMatAtEnd:
-            revertMatAndEndDraw(fMesh.draw, [])
-        else:
-            fModel.endDraw(fMesh, obj)
-    return fMeshes
-
-
 def addCullCommand(obj, fMesh, transformMatrix, matWriteMethod):
     fMesh.add_cull_vtx()
     # if the object has a specifically set culling bounds, use that instead
@@ -549,27 +371,6 @@ def addCullCommand(obj, fMesh, transformMatrix, matWriteMethod):
     else:
         raise PluginError("Unhandled material write method for f3d culling: " + str(matWriteMethod))
     fMesh.draw.commands = cullCommands + fMesh.draw.commands
-
-
-def exportF3DCommon(obj, fModel, transformMatrix, includeChildren, name, DLFormat, convertTextureData):
-    tempObj, meshList = combineObjects(obj, includeChildren, None, None)
-    try:
-        infoDict = getInfoDict(tempObj)
-        triConverterInfo = TriangleConverterInfo(tempObj, None, fModel.f3d, transformMatrix, infoDict)
-        revert_materials = fModel.matWriteMethod == GfxMatWriteMethod.WriteDifferingAndRevert
-        fMeshes = saveStaticModel(
-            triConverterInfo, fModel, tempObj, transformMatrix, name, convertTextureData, revert_materials, None
-        )
-        cleanupCombineObj(tempObj, meshList)
-        obj.select_set(True)
-        bpy.context.view_layer.objects.active = obj
-    except Exception as e:
-        cleanupCombineObj(tempObj, meshList)
-        obj.select_set(True)
-        bpy.context.view_layer.objects.active = obj
-        raise Exception(str(e))
-
-    return fMeshes
 
 
 def checkForF3dMaterialInFaces(obj, material):
@@ -1323,13 +1124,10 @@ def saveOrGetF3DMaterial(material, fModel, _obj, drawLayer, convertTextureData):
     else:
         f3dMat = material
 
-    areaKey = fModel.global_data.getCurrentAreaKey(f3dMat)
-    areaIndex = fModel.global_data.current_area_index
-
     if f3dMat.rdp_settings.set_rendermode:
-        materialKey = (material, drawLayer, areaKey)
+        materialKey = (material, drawLayer)
     else:
-        materialKey = (material, None, areaKey)
+        materialKey = (material, None)
 
     materialItem = fModel.getMaterialAndHandleShared(materialKey)
     if materialItem is not None:
@@ -1340,7 +1138,6 @@ def saveOrGetF3DMaterial(material, fModel, _obj, drawLayer, convertTextureData):
         + "_"
         + toAlnum(material.name)
         + (("_layer" + str(drawLayer)) if f3dMat.rdp_settings.set_rendermode and drawLayer is not None else "")
-        + (("_area" + str(areaIndex)) if f3dMat.set_fog and f3dMat.use_global_fog and areaKey is not None else "")
     )
 
     if not material.is_f3d:
@@ -1442,14 +1239,8 @@ def saveOrGetF3DMaterial(material, fModel, _obj, drawLayer, convertTextureData):
         fMaterial.mat_only_DL.commands.append(SPAttrOffsetZ(f3dMat.attroffs_z))
 
     if f3dMat.set_fog and f3dMat.rdp_settings.using_fog:
-        area = fModel.global_data.getCurrentAreaData()
-        if f3dMat.use_global_fog and area and area.fog_data:
-            fogData = area.fog_data
-            fog_position = fogData.position
-            fog_color = fogData.color
-        else:
-            fog_position = f3dMat.fog_position
-            fog_color = f3dMat.fog_color
+        fog_position = f3dMat.fog_position
+        fog_color = f3dMat.fog_color
         # TODO: (V5) update fog color to reverse gamma corrected for V3/V4 upgrades
         corrected_color = exportColor(fog_color[0:3]) + [scaleToU8(fog_color[3])]
         fMaterial.mat_only_DL.commands.extend(
@@ -1560,7 +1351,6 @@ def saveOrGetF3DMaterial(material, fModel, _obj, drawLayer, convertTextureData):
     materialKey = (
         material,
         (drawLayer if f3dMat.rdp_settings.set_rendermode else None),
-        fModel.global_data.getCurrentAreaKey(f3dMat),
     )
     fModel.materials[materialKey] = (fMaterial, texDimensions)
 
@@ -1731,7 +1521,7 @@ def saveOtherModeLDefinitionAll(fMaterial: FMaterial, settings, defaults, defaul
 
             if fMaterial.revert is not None:
                 fMaterial.revert.commands.append(revert_cmd)
-        flagList, blender = getRenderModeFlagList(settings, fMaterial)
+        flagList, blender = getRenderModeFlagList(settings)
         cmd.flagList.update(flagList)
         if blender is not None:
             cmd.flagList.add(blender)
@@ -1750,7 +1540,7 @@ def saveOtherModeLDefinitionIndividual(fMaterial, settings, defaults, defaultRen
             fMaterial.revert.commands.append(DPSetPrimDepth())
 
     if settings.set_rendermode:
-        flagList, blender = getRenderModeFlagList(settings, fMaterial)
+        flagList, blender = getRenderModeFlagList(settings)
         renderModeSet = DPSetRenderMode(flagList, blender)
 
         fMaterial.mat_only_DL.commands.append(renderModeSet)
@@ -1758,17 +1548,12 @@ def saveOtherModeLDefinitionIndividual(fMaterial, settings, defaults, defaultRen
             fMaterial.revert.commands.append(DPSetRenderMode(defaultRenderMode, None))
 
 
-def getRenderModeFlagList(settings, fMaterial):
+def getRenderModeFlagList(settings):
     flagList = []
     blender = None
     # cycle independent
 
     if not settings.rendermode_advanced_enabled:
-        fMaterial.renderModeUseDrawLayer = [
-            settings.rendermode_preset_cycle_1 == "Use Draw Layer",
-            settings.rendermode_preset_cycle_2 == "Use Draw Layer",
-        ]
-
         if settings.g_mdsft_cycletype == "G_CYC_2CYCLE":
             flagList = [settings.rendermode_preset_cycle_1, settings.rendermode_preset_cycle_2]
         else:
@@ -1828,200 +1613,10 @@ def saveOtherDefinition(fMaterial, material, defaults):
         )
 
 
-enumMatWriteMethod = [
-    ("Differing", "Write Differing And Revert", "Write Differing And Revert"),
-    ("All", "Write All", "Write All"),
-]
-
-matWriteMethodEnumDict = {"Differing": GfxMatWriteMethod.WriteDifferingAndRevert, "All": GfxMatWriteMethod.WriteAll}
-
-
-def getWriteMethodFromEnum(enumVal):
-    if enumVal not in matWriteMethodEnumDict:
-        raise PluginError("Enum value " + str(enumVal) + " not found in material write method dict.")
-    else:
-        return matWriteMethodEnumDict[enumVal]
-
-
-def exportF3DtoC(dirPath, obj, DLFormat, transformMatrix, texDir, savePNG, texSeparate, name, matWriteMethod):
-    inline = bpy.context.scene.exportInlineF3D
-    fModel = FModel(name, DLFormat, matWriteMethod)
-    fMeshes = exportF3DCommon(obj, fModel, transformMatrix, True, name, DLFormat, not savePNG)
-
-    if inline:
-        bleed_gfx = BleedGraphics()
-        bleed_gfx.bleed_fModel(fModel, fMeshes)
-
-    modelDirPath = os.path.join(dirPath, toAlnum(name))
-
-    if not os.path.exists(modelDirPath):
-        os.makedirs(modelDirPath)
-
-    gfxFormatter = GfxFormatter(ScrollMethod.Vertex, 64, None)
-    exportData = fModel.to_c(TextureExportSettings(texSeparate, savePNG, texDir, modelDirPath), gfxFormatter)
-    staticData = exportData.staticData
-    dynamicData = exportData.dynamicData
-    texC = exportData.textureData
-
-    if DLFormat == DLFormat.Static:
-        staticData.append(dynamicData)
-    else:
-        geoString = writeMaterialFiles(
-            dirPath,
-            modelDirPath,
-            '#include "actors/' + toAlnum(name) + '/header.h"',
-            '#include "actors/' + toAlnum(name) + '/material.inc.h"',
-            dynamicData.header,
-            dynamicData.source,
-            "",
-            True,
-        )
-
-    if texSeparate:
-        texCFile = open(os.path.join(modelDirPath, "texture.inc.c"), "w", newline="\n")
-        texCFile.write(texC.source)
-        texCFile.close()
-
-    writeCData(staticData, os.path.join(modelDirPath, "header.h"), os.path.join(modelDirPath, "model.inc.c"))
-
-
-def removeDL(sourcePath, headerPath, DLName):
-    DLDataC = readFile(sourcePath)
-    originalDataC = DLDataC
-
-    DLDataH = readFile(headerPath)
-    originalDataH = DLDataH
-
-    matchResult = re.search(
-        "Gfx\s*" + re.escape(DLName) + "\s*\[\s*[0-9x]*\s*\]\s*=\s*\{([^}]*)}\s*;\s*", DLDataC, re.DOTALL
-    )
-    if matchResult is not None:
-        DLDataC = DLDataC[: matchResult.start(0)] + DLDataC[matchResult.end(0) :]
-
-    headerMatch = getDeclaration(DLDataH, DLName)
-    if headerMatch is not None:
-        DLDataH = DLDataH[: headerMatch.start(0)] + DLDataH[headerMatch.end(0) :]
-
-    if DLDataC != originalDataC:
-        writeFile(sourcePath, DLDataC)
-
-    if DLDataH != originalDataH:
-        writeFile(headerPath, DLDataH)
-
-
-class F3D_ExportDL(bpy.types.Operator):
-    # set bl_ properties
-    bl_idname = "object.f3d_export_dl"
-    bl_label = "Export Display List"
-    bl_options = {"REGISTER", "UNDO", "PRESET"}
-
-    # Called on demand (i.e. button press, menu item)
-    # Can also be called from operator search menu (Spacebar)
-    def execute(self, context):
-        if context.mode != "OBJECT":
-            bpy.ops.object.mode_set(mode="OBJECT")
-        try:
-            allObjs = context.selected_objects
-            if len(allObjs) == 0:
-                raise PluginError("No objects selected.")
-            obj = context.selected_objects[0]
-            if obj.type != "MESH":
-                raise PluginError("Object is not a mesh.")
-
-            scaleValue = bpy.context.scene.blenderF3DScale
-            finalTransform = mathutils.Matrix.Diagonal(mathutils.Vector((scaleValue, scaleValue, scaleValue))).to_4x4()
-
-        except Exception as e:
-            raisePluginError(self, e)
-            return {"CANCELLED"}
-
-        try:
-            applyRotation([obj], math.radians(90), "X")
-
-            exportPath = bpy.path.abspath(context.scene.DLExportPath)
-            dlFormat = DLFormat.Static if context.scene.DLExportisStatic else DLFormat.Dynamic
-            texDir = bpy.context.scene.DLTexDir
-            savePNG = bpy.context.scene.saveTextures
-            separateTexDef = bpy.context.scene.DLSeparateTextureDef
-            DLName = toAlnum(bpy.context.scene.DLName)
-            matWriteMethod = getWriteMethodFromEnum(context.scene.matWriteMethod)
-
-            exportF3DtoC(
-                exportPath,
-                obj,
-                dlFormat,
-                finalTransform,
-                texDir,
-                savePNG,
-                separateTexDef,
-                DLName,
-                matWriteMethod,
-            )
-
-            self.report({"INFO"}, "Success!")
-
-            applyRotation([obj], math.radians(-90), "X")
-            return {"FINISHED"}  # must return a set
-
-        except Exception as e:
-            if context.mode != "OBJECT":
-                bpy.ops.object.mode_set(mode="OBJECT")
-            applyRotation([obj], math.radians(-90), "X")
-
-            raisePluginError(self, e)
-            return {"CANCELLED"}  # must return a set
-
-
-class F3D_ExportDLPanel(bpy.types.Panel):
-    bl_idname = "F3D_PT_export_dl"
-    bl_label = "F3D Exporter"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_category = "Fast64"
-    bl_options = {"DEFAULT_CLOSED"}
-
-    @classmethod
-    def poll(cls, context):
-        return True
-
-    # called every frame
-    def draw(self, context):
-        col = self.layout.column()
-        col.operator(F3D_ExportDL.bl_idname)
-
-        prop_split(col, context.scene, "DLName", "Name")
-        prop_split(col, context.scene, "DLExportPath", "Export Path")
-        prop_split(col, context.scene, "blenderF3DScale", "Scale")
-        prop_split(col, context.scene, "matWriteMethod", "Material Write Method")
-        col.prop(context.scene, "DLExportisStatic")
-
-        if context.scene.saveTextures:
-            prop_split(col, context.scene, "DLTexDir", "Texture Include Path")
-            col.prop(context.scene, "DLSeparateTextureDef")
-
-
-f3d_writer_classes = (
-    F3D_ExportDL,
-    F3D_ExportDLPanel,
-)
-
-
 def f3d_writer_register():
-    for cls in f3d_writer_classes:
-        register_class(cls)
-
-    bpy.types.Scene.matWriteMethod = bpy.props.EnumProperty(items=enumMatWriteMethod)
-    bpy.types.Scene.DLExportPath = bpy.props.StringProperty(name="Directory", subtype="FILE_PATH")
-    bpy.types.Scene.DLTexDir = bpy.props.StringProperty(name="Include Path", default="levels/bob")
     # Used during object duplication on export
     bpy.types.Object.original_name = bpy.props.StringProperty()
 
 
 def f3d_writer_unregister():
-    for cls in reversed(f3d_writer_classes):
-        unregister_class(cls)
-
-    del bpy.types.Scene.DLTexDir
-    del bpy.types.Scene.DLExportPath
-    del bpy.types.Scene.matWriteMethod
     del bpy.types.Object.original_name

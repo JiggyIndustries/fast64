@@ -86,7 +86,7 @@ def object_mode(context):
 
 def resolve_root(context):
     """The object to export, an armature if rigged and a mesh otherwise"""
-    # walks up to the root like MK64 does, letting any part of a rig work
+    # walks up to the root, letting any part of a rig work
     selected = context.selected_objects
     if not selected:
         raise PluginError("Nothing selected. Pick the armature, or the mesh for a static model.")

@@ -1,5 +1,5 @@
 import logging
-import bpy, math, os
+import bpy, os
 from bpy.types import (
     Attribute,
     Context,
@@ -38,9 +38,7 @@ from .f3d_gbi import (
     isUcodeF3DEX3,
     is_ucode_f3d,
     is_ucode_t3d,
-    default_draw_layers,
 )
-from .f3d_material_presets import *
 from ..utility import *
 from ..render_settings import (
     Fast64RenderSettings_Properties,
@@ -55,6 +53,8 @@ from typing import Generator, Optional, Tuple, Any, Dict, Union
 F3D_MAT_CUR_VERSION = 6  # Increment this when changing the nodes
 
 F3DMaterialHash = Any  # giant tuple
+
+material_presets = {}
 
 logging.basicConfig(format="%(asctime)s: %(message)s", datefmt="%m/%d/%Y %I:%M:%S %p")
 logger = logging.getLogger(__name__)
@@ -93,42 +93,6 @@ texFormatOf = {
 }
 
 
-sm64EnumDrawLayers = [
-    ("0", "Background (0x00)", "Background"),
-    ("1", "Opaque (0x01)", "Opaque"),
-    ("2", "Opaque Decal (0x02)", "Opaque Decal"),
-    ("3", "Opaque Intersecting (0x03)", "Opaque Intersecting"),
-    ("4", "Cutout (0x04)", "Cutout"),
-    ("5", "Transparent (0x05)", "Transparent"),
-    ("6", "Transparent Decal (0x06)", "Transparent Decal"),
-    ("7", "Transparent Intersecting (0x07)", "Transparent Intersecting"),
-]
-
-ootEnumDrawLayers = [
-    ("Opaque", "Opaque", "Opaque"),
-    ("Transparent", "Transparent", "Transparent"),
-    ("Overlay", "Overlay", "Overlay"),
-]
-
-
-drawLayerSM64toOOT = {
-    "0": "Opaque",
-    "1": "Opaque",
-    "2": "Opaque",
-    "3": "Opaque",
-    "4": "Opaque",
-    "5": "Transparent",
-    "6": "Transparent",
-    "7": "Transparent",
-}
-
-drawLayerOOTtoSM64 = {
-    "Opaque": "1",
-    "Transparent": "5",
-    "Overlay": "1",
-}
-
-
 def menu_items_enum(_self, context):
     items = ["Combiner", "Sources"]
     if len(geo_modes_in_ucode(context.scene.f3d_type)) > 1:
@@ -150,8 +114,8 @@ enumF3DSource = [
 ]
 
 defaultMaterialPresets = {
-    "Shaded Solid": {"SM64": "Shaded Solid", "OOT": "oot_shaded_solid", "BK64": "bk64_shaded_solid"},
-    "Shaded Texture": {"SM64": "Shaded Texture", "OOT": "oot_shaded_texture", "BK64": "bk64_shaded_texture"},
+    "Shaded Solid": "bk64_shaded_solid",
+    "Shaded Texture": "bk64_shaded_texture",
 }
 
 F3D_GEO_MODES = {
@@ -223,60 +187,13 @@ def inherit_light_and_fog():
 
 
 def getDefaultMaterialPreset(category):
-    game = bpy.context.scene.gameEditorMode
-    if game in defaultMaterialPresets[category]:
-        return defaultMaterialPresets[category][game]
-    else:
-        return "Shaded Solid"
-
-
-def update_draw_layer(self, context):
-    with F3DMaterial_UpdateLock(get_material_from_context(context)) as material:
-        if not material:
-            return
-
-        drawLayer = material.f3d_mat.draw_layer
-        if context.scene.gameEditorMode == "SM64":
-            drawLayer.oot = drawLayerSM64toOOT[drawLayer.sm64]
-        elif context.scene.gameEditorMode in {"OOT", "MM"}:
-            if material.f3d_mat.draw_layer.oot == "Opaque":
-                if int(material.f3d_mat.draw_layer.sm64) > 4:
-                    material.f3d_mat.draw_layer.sm64 = "1"
-            elif material.f3d_mat.draw_layer.oot == "Transparent":
-                if int(material.f3d_mat.draw_layer.sm64) < 5:
-                    material.f3d_mat.draw_layer.sm64 = "5"
-        material.f3d_mat.presetName = "Custom"
-        update_blend_method(material, context)
-        set_output_node_groups(material)
-
-
-def get_world_layer_defaults(scene, game_mode: str, layer: str):
-    world = scene.world
-    if layer is None:  # a game mode with no draw layer of its own, BK64 and MK64 among them
-        return "", ""
-    if world is None:
-        return default_draw_layers.get(game_mode, {}).get(layer, ("", ""))
-    if game_mode == "SM64":
-        return (
-            getattr(world, f"draw_layer_{layer}_cycle_1", ""),
-            getattr(world, f"draw_layer_{layer}_cycle_2", ""),
-        )
-    elif game_mode == "OOT":
-        return (
-            getattr(world.ootDefaultRenderModes, f"{layer.lower()}Cycle1", ""),
-            getattr(world.ootDefaultRenderModes, f"{layer.lower()}Cycle2", ""),
-        )
-    else:
-        assert (
-            False
-        ), f"game_mode={game_mode} has no draw layer defaults, this function should not have been called at all with it"
+    return defaultMaterialPresets[category]
 
 
 def rendermode_preset_to_advanced(material: bpy.types.Material):
     """
     Set all individual controls for the rendermode from the preset rendermode.
     """
-    scene = bpy.context.scene
     f3d_mat = material.f3d_mat
     settings = f3d_mat.rdp_settings
     f3d = get_F3D_GBI()
@@ -286,25 +203,6 @@ def rendermode_preset_to_advanced(material: bpy.types.Material):
         return
 
     cycle_1, cycle_2 = settings.rendermode_preset_cycle_1, settings.rendermode_preset_cycle_2
-    if not settings.set_rendermode:
-        game_mode = scene.gameEditorMode
-        layer = getattr(f3d_mat.draw_layer, game_mode.lower(), None)
-        if layer is None and game_mode != "BK64":  # Game mode has no layer, don´t change anything
-            return
-
-        possible_cycle_1, possible_cycle_2 = get_world_layer_defaults(scene, game_mode, layer)
-        if getattr(f3d, possible_cycle_1, None) is not None and getattr(f3d, possible_cycle_2, None) is not None:
-            cycle_1, cycle_2 = possible_cycle_1, possible_cycle_2
-
-            # Some presets are not implemented in the blender enum, so print a warning and turn on advanced
-            try:
-                settings.rendermode_preset_cycle_1, settings.rendermode_preset_cycle_2 = cycle_1, cycle_2
-                settings.rendermode_advanced_enabled = False
-            except TypeError as exc:
-                print(
-                    f"Render mode presets {cycle_1} or {cycle_2} probably not included in render mode preset enum:\n{exc}",
-                )
-                settings.rendermode_advanced_enabled = True
 
     def get_with_default(preset, default):
         # Use the material's settings even if we are not setting rendermode.
@@ -409,14 +307,6 @@ def update_blend_method(material: Material, context):
         material.blend_method = "CLIP"
     elif blend_mode in {"XLU", "DECAL"}:
         material.blend_method = "BLEND"
-
-
-class DrawLayerProperty(PropertyGroup):
-    sm64: bpy.props.EnumProperty(items=sm64EnumDrawLayers, default="1", update=update_draw_layer)
-    oot: bpy.props.EnumProperty(items=ootEnumDrawLayers, default="Opaque", update=update_draw_layer)
-
-    def key(self):
-        return (self.sm64, self.oot)
 
 
 def getTmemWordUsage(texFormat, width, height):
@@ -1060,12 +950,6 @@ class F3DPanel(Panel):
                 uvErrorBox.label(text='Warning: This mesh\'s active UV layer is not named "UVMap".')
                 uvErrorBox.label(text="This will cause incorrect UVs to display.")
 
-    def ui_draw_layer(self, material, layout, context):
-        if context.scene.gameEditorMode == "SM64":
-            prop_split(layout, material.f3d_mat.draw_layer, "sm64", "Draw Layer")
-        elif context.scene.gameEditorMode in {"OOT", "MM"}:
-            prop_split(layout, material.f3d_mat.draw_layer, "oot", "Draw Layer")
-
     def ui_misc(self, f3dMat: "F3DMaterialProperty", inputCol: UILayout, showCheckBox: bool) -> None:
         sources = sources_in_ucode(bpy.context.scene.f3d_type)
         if "AO" in sources and f3dMat.rdp_settings.g_ambocclusion:
@@ -1109,31 +993,8 @@ class F3DPanel(Panel):
             if showCheckBox:
                 inputGroup.prop(f3dMat, "set_fog", text="Set Fog")
             if f3dMat.set_fog:
-                draw_fog = True
-                if bpy.context.scene.gameEditorMode == "SM64":
-                    obj, area_obj = bpy.context.object.parent, None
-                    while obj:
-                        if obj.type == "EMPTY" and obj.sm64_obj_type == "Area Root" and obj.fast64.sm64.area.set_fog:
-                            area_obj = obj
-                            break
-                        obj = obj.parent
-                    if area_obj:
-                        inputGroup.prop(f3dMat, "use_global_fog", text=f'Use Area "{area_obj.name}"\'s Fog')
-                        if f3dMat.use_global_fog:
-                            settings_col = inputGroup.column()
-                            settings_col.enabled = not f3dMat.use_global_fog
-                            prop_split(settings_col.row(), area_obj, "area_fog_color", "Fog Color")
-                            prop_split(settings_col.row(), area_obj, "area_fog_position", "Fog Range")
-                            draw_fog = False
-                    else:
-                        # show setting for preview
-                        inputGroup.prop(f3dMat, "use_global_fog", text="Use Area's Fog")
-                        inputGroup.label(
-                            text="Preview only in this context, no area fog settings to pick up", icon="INFO"
-                        )
-                if draw_fog:
-                    prop_split(inputGroup.row(), f3dMat, "fog_color", "Fog Color")
-                    prop_split(inputGroup.row(), f3dMat, "fog_position", "Fog Range")
+                prop_split(inputGroup.row(), f3dMat, "fog_color", "Fog Color")
+                prop_split(inputGroup.row(), f3dMat, "fog_position", "Fog Range")
 
     def ui_cel_shading(self, material: Material, layout: UILayout):
         inputGroup = layout.box().column()
@@ -1317,8 +1178,6 @@ class F3DPanel(Panel):
         f3d = get_F3D_GBI()
 
         if menuTab == "Combiner":
-            self.ui_draw_layer(material, layout, context)
-
             self.checkDrawLayersWarnings(f3dMat, useDict, layout)
 
             def drawCCProps(ui: UILayout, combiner: "CombinerProperty", isAlpha: bool, enabled: bool = True) -> None:
@@ -1490,69 +1349,6 @@ class F3DMeshPanel(Panel):
             col.label(text="Only available in F3DEX and up", icon="INFO")
 
 
-def ui_tileScroll(tex, name, layout):
-    row = layout.row()
-    row.label(text=name)
-    row.prop(tex.tile_scroll, "s", text="S:")
-    row.prop(tex.tile_scroll, "t", text="T:")
-    row.prop(tex.tile_scroll, "interval", text="Interval:")
-
-
-def ui_procAnimVecEnum(material, procAnimVec, layout, name, vecType, useDropdown, useTex0, useTex1):
-    layout = layout.box()
-    box = layout.column()
-    if useDropdown:
-        layout.prop(procAnimVec, "menu", text=name, icon="TRIA_DOWN" if procAnimVec.menu else "TRIA_RIGHT")
-    else:
-        layout.box().label(text=name)
-
-    if not useDropdown or procAnimVec.menu:
-        box = layout.column()
-        combinedOption = None
-        xCombined = procAnimVec.x.animType == "Rotation"
-        if xCombined:
-            combinedOption = procAnimVec.x.animType
-        yCombined = procAnimVec.y.animType == "Rotation"
-        if yCombined:
-            combinedOption = procAnimVec.y.animType
-        if not yCombined:
-            ui_procAnimFieldEnum(procAnimVec.x, box, vecType[0], "UV" if xCombined else None)
-        if not xCombined:
-            ui_procAnimFieldEnum(procAnimVec.y, box, vecType[1], "UV" if yCombined else None)
-        if len(vecType) > 2:
-            ui_procAnimFieldEnum(procAnimVec.z, box, vecType[2])
-        if xCombined or yCombined:
-            box.row().prop(procAnimVec, "pivot")
-            box.row().prop(procAnimVec, "angularSpeed")
-            if combinedOption == "Rotation":
-                pass
-
-    if useTex0 or useTex1:
-        layout.box().label(text="SM64 SetTileSize Texture Scroll")
-
-        if useTex0:
-            ui_tileScroll(material.tex0, "Texture 0 Speed", layout)
-
-        if useTex1:
-            ui_tileScroll(material.tex1, "Texture 1 Speed", layout)
-
-
-def ui_procAnimFieldEnum(procAnimField, layout, name, overrideName):
-    box = layout
-    box.prop(procAnimField, "animType", text=name if overrideName is None else overrideName)
-    if overrideName is None:
-        if procAnimField.animType == "Linear":
-            split0 = box.row().split(factor=1)
-            split0.prop(procAnimField, "speed")
-        elif procAnimField.animType == "Sine":
-            split1 = box.row().split(factor=0.3333)
-            split1.prop(procAnimField, "amplitude")
-            split1.prop(procAnimField, "frequency")
-            split1.prop(procAnimField, "offset")
-        elif procAnimField.animType == "Noise":
-            box.row().prop(procAnimField, "noiseAmplitude")
-
-
 def ui_procAnimField(procAnimField, layout, name):
     box = layout
     box.prop(procAnimField, "animate", text=name)
@@ -1567,10 +1363,6 @@ def ui_procAnimField(procAnimField, layout, name):
         split2 = box.row().split(factor=0.5)
         split2.prop(procAnimField, "offset")
         split2.prop(procAnimField, "noiseAmplitude")
-
-
-def ui_procAnim(material, layout, useTex0, useTex1, title, useDropdown):
-    ui_procAnimVecEnum(material.f3d_mat, material.f3d_mat.UVanim0, layout, title, "UV", useDropdown, useTex0, useTex1)
 
 
 def update_node_values(self, context, update_preset):
@@ -1597,13 +1389,6 @@ def update_all_material_nodes(self, context):
         if material.is_f3d and material.mat_ver >= F3D_MAT_CUR_VERSION:
             with context.temp_override(material=material):
                 update_all_node_values(material, context)
-
-
-def update_world_default_rendermode(self, context):
-    for material in bpy.data.materials:
-        if material.is_f3d and material.mat_ver >= F3D_MAT_CUR_VERSION:
-            with context.temp_override(material=material):
-                update_rendermode_preset(material, context)
 
 
 def update_node_values_with_preset(self, context):
@@ -1778,11 +1563,7 @@ def update_fog_nodes(material: Material, context: Context):
     else:  # If fog is not being calculated, pass in shade alpha
         material.node_tree.links.new(nodes["Shade Color"].outputs["Alpha"], fogBlender.inputs["FogAmount"])
 
-    if (
-        (bpy.context.scene.gameEditorMode == "SM64" and f3dMat.use_global_fog)
-        or not f3dMat.set_fog
-        or inherit_light_and_fog()
-    ):  # Inherit fog
+    if not f3dMat.set_fog or inherit_light_and_fog():  # Inherit fog
         link_if_none_exist(material, nodes["SceneProperties"].outputs["FogColor"], nodes["FogColor"].inputs[0])
         link_if_none_exist(material, nodes["GlobalFogColor"].outputs[0], fogBlender.inputs["Fog Color"])
         link_if_none_exist(material, nodes["SceneProperties"].outputs["FogNear"], nodes["CalcFog"].inputs["FogNear"])
@@ -1846,7 +1627,7 @@ def set_output_node_groups(material: Material):
     cycle = f3dMat.rdp_settings.g_mdsft_cycletype.lstrip("G_CYC_").rstrip("_CYCLE")
     output_method = get_output_method(material)
     # BK sets blend alpha to 0x80 before it draws a model (modelRender.c)
-    threshold = 0.5 if bpy.context.scene.gameEditorMode == "BK64" else 0.125
+    threshold = 0.5
     if bpy.app.version < (4, 2, 0) and output_method == "CLIP":
         output_method = "XLU"
         material.alpha_threshold = threshold
@@ -2405,10 +2186,7 @@ def update_preset_manual(material, context):
 
 
 def update_preset_manual_v4(material, preset):
-    if preset == "Shaded Solid":
-        preset = "sm64_shaded_solid"
-    if preset == "Shaded Texture":
-        preset = "sm64_shaded_texture"
+    preset = defaultMaterialPresets.get(preset, preset)
     if preset.lower() != "custom":
         material_apply_preset(material, findF3DPresetPath(preset))
 
@@ -4004,12 +3782,6 @@ def draw_rdp_world_defaults(layout: UILayout, scene: Scene):
         text="If a material setting is the same as the default setting\n"
         "it won't be set, otherwise a revert will be added.",
     )
-    if scene.gameEditorMode == "Homebrew":
-        multilineLabel(
-            col.box(),
-            text="Homebrew mode defaults to ucode defaults,\nmake sure to set your own.",
-            icon="INFO",
-        )
     ui_geo_mode(rdp_defaults, world, col, True)
     ui_upper_mode(rdp_defaults, world, col, True)
     ui_lower_mode(rdp_defaults, world, col, True)
@@ -4193,17 +3965,7 @@ class MATERIAL_MT_f3d_presets(Menu):
         game = bpy.context.scene.gameEditorMode.lower()
         paths = bpy.utils.preset_paths("f3d/user")
         if not bpy.context.scene.f3dUserPresetsOnly:
-            if game == "sm64":
-                if bpy.context.scene.fast64.sm64.lighting_engine_presets:
-                    paths += bpy.utils.preset_paths("f3d/sm64_lighting_engine")
-                else:
-                    paths += bpy.utils.preset_paths("f3d/sm64")
-            elif game == "oot":
-                paths += bpy.utils.preset_paths("f3d/oot")
-                if bpy.context.scene.f3d_type == "F3DEX3":
-                    paths += bpy.utils.preset_paths("f3d/oot_f3dex3")
-            else:
-                paths += bpy.utils.preset_paths(f"f3d/{game}")
+            paths += bpy.utils.preset_paths(f"f3d/{game}")
         self.path_menu(
             paths,
             self.preset_operator,
@@ -4484,7 +4246,6 @@ def convertToNewMat(material):
         "fog_color": "fog_color",
         "fog_position": "fog_position",
         "set_fog": "set_fog",
-        "use_global_fog": "use_global_fog",
         "menu_geo": "menu_geo",
         "menu_upper": "menu_upper",
         "menu_lower": "menu_lower",
@@ -4819,7 +4580,6 @@ class F3DMaterialProperty(PropertyGroup):
         update=update_node_values_without_preset,
     )
     set_fog: bpy.props.BoolProperty(update=update_node_values_without_preset)
-    use_global_fog: bpy.props.BoolProperty(default=False, update=update_node_values_without_preset)
 
     # geometry mode
     menu_geo: bpy.props.BoolProperty()
@@ -4829,7 +4589,6 @@ class F3DMaterialProperty(PropertyGroup):
     menu_lower_render: bpy.props.BoolProperty()
     rdp_settings: bpy.props.PointerProperty(type=RDPSettings)
 
-    draw_layer: bpy.props.PointerProperty(type=DrawLayerProperty)
     use_large_textures: bpy.props.BoolProperty(name="Large Texture Mode")
     large_edges: bpy.props.EnumProperty(items=enumLargeEdges, default="Clamp")
 
@@ -5083,7 +4842,6 @@ class F3DMaterialProperty(PropertyGroup):
             self.tex0.key(),
             self.tex1.key(),
             self.rdp_settings.key(),
-            self.draw_layer.key(),
             str(self.extra_texture_settings_to_dict().items()),
             str(self.cel_shading.to_dict()) if self.use_cel_shading else None,
             str(self.combiner_to_dict()),
@@ -5193,54 +4951,6 @@ class F3DRenderSettingsPanel(Panel):
             prop_split(globalSettingsBox, renderSettings, "light1SpecSize", "Light 1 Specular Size")
         prop_split(globalSettingsBox, renderSettings, "useWorldSpaceLighting", "Use World Space Lighting")
 
-        if context.scene.gameEditorMode in ["SM64", "OOT"]:
-            layout.separator(factor=0.5)
-            gameSettingsBox = layout.box()
-            gameSettingsBox.label(text="Preview Context")
-
-            match context.scene.gameEditorMode:
-                case "SM64":
-                    if renderSettings.sm64Area is not None:
-                        gameSettingsBox.prop(renderSettings, "useObjectRenderPreview", text="Use Area for Preview")
-
-                    gameSettingsBox.prop(renderSettings, "sm64Area")
-
-                case "OOT":
-                    if renderSettings.ootSceneObject is not None:
-                        gameSettingsBox.prop(renderSettings, "useObjectRenderPreview", text="Use Scene for Preview")
-
-                    gameSettingsBox.prop(renderSettings, "ootSceneObject")
-
-                    if renderSettings.ootSceneObject is not None:
-                        b = gameSettingsBox.column()
-                        r = b.row().split(factor=0.4)
-                        r.prop(renderSettings, "ootSceneHeader")
-                        header = ootGetSceneOrRoomHeader(
-                            renderSettings.ootSceneObject,
-                            renderSettings.ootSceneHeader,
-                            False,
-                        )
-                        if header is None:
-                            r.label(text="Header does not exist.", icon="QUESTION")
-                        else:
-                            numLightsNeeded = 1
-                            if header.skyboxLighting == "Custom":
-                                r2 = b.row().split(factor=0.4)
-                                r2.prop(renderSettings, "ootForceTimeOfDay")
-                                if renderSettings.ootForceTimeOfDay:
-                                    r2.label(text="Light Index sets first of four lights.", icon="INFO")
-                                    numLightsNeeded = 4
-                            if header.skyboxLighting != "LIGHT_MODE_TIME":
-                                r.prop(renderSettings, "ootLightIdx")
-                                if renderSettings.ootLightIdx + numLightsNeeded > len(header.lightList):
-                                    b.label(text="Light does not exist.", icon="QUESTION")
-                            if header.skyboxLighting == "LIGHT_MODE_TIME" or (
-                                header.skyboxLighting == "Custom" and renderSettings.ootForceTimeOfDay
-                            ):
-                                r.prop(renderSettings, "ootTime")
-                case _:
-                    pass
-
 
 def draw_f3d_render_settings(self, context):
     layout: UILayout = self.layout
@@ -5251,7 +4961,6 @@ mat_classes = (
     UpdateColorManagementPopup,
     UnlinkF3DImage0,
     UnlinkF3DImage1,
-    DrawLayerProperty,
     ApplyMaterialPresetOperator,
     MATERIAL_MT_f3d_presets,
     AddPresetF3D,

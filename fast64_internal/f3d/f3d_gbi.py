@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Sequence, Union, Tuple, TypeVar
 from dataclasses import dataclass, fields, field
-import bpy, os, enum, copy
+import bpy, os, enum
 from ..utility import *
 
 from typing import TYPE_CHECKING
@@ -71,28 +71,6 @@ vertexBufferSize = {
     "F3DEX2.Rej/LX2.Rej": (64, 64),
     "F3DEX3": (56, 56),
     "T3D": (70, 70),
-}
-
-sm64_default_draw_layers = {
-    "0": ("G_RM_ZB_OPA_SURF", "G_RM_NOOP2"),
-    "1": ("G_RM_AA_ZB_OPA_SURF", "G_RM_NOOP2"),
-    "2": ("G_RM_AA_ZB_OPA_DECAL", "G_RM_NOOP2"),
-    "3": ("G_RM_AA_ZB_OPA_INTER", "G_RM_NOOP2"),
-    "4": ("G_RM_AA_ZB_TEX_EDGE", "G_RM_NOOP2"),
-    "5": ("G_RM_AA_ZB_XLU_SURF", "G_RM_NOOP2"),
-    "6": ("G_RM_AA_ZB_XLU_DECAL", "G_RM_NOOP2"),
-    "7": ("G_RM_AA_ZB_XLU_INTER", "G_RM_NOOP2"),
-}
-
-oot_default_draw_layers = {
-    "Opaque": ("G_RM_AA_ZB_OPA_SURF", "G_RM_AA_ZB_OPA_SURF2"),
-    "Transparent": ("G_RM_AA_ZB_XLU_SURF", "G_RM_AA_ZB_XLU_SURF2"),
-    "Overlay": ("G_RM_AA_ZB_OPA_SURF", "G_RM_AA_ZB_OPA_SURF2"),
-}
-
-default_draw_layers = {
-    "SM64": sm64_default_draw_layers,
-    "OOT": oot_default_draw_layers,
 }
 
 CCMUXDict = {
@@ -1845,177 +1823,6 @@ class FSetTileSizeScrollField:
         self.interval = 1
 
 
-def tile_func(direction: str, speed: int, cmd_num: int):
-    if speed == 0 or speed is None:
-        return None
-
-    func = f"shift_{direction}"
-
-    if speed < 0:
-        func += "_down"
-
-    return f"\t{func}(mat, {cmd_num}, PACK_TILESIZE(0, {abs(speed)}));"
-
-
-def get_sts_interval_vars(tex_num: str):
-    return f"interval_{tex_num}", f"cur_interval_{tex_num}"
-
-
-def get_tex_sts_code(
-    variableName: str, tex: FSetTileSizeScrollField, cmd_num: int
-) -> Tuple[list[str], list[Tuple[str, float]]]:
-    variables = []
-    # create func calls
-    lines = [
-        tile_func("s", tex.s, cmd_num),
-        tile_func("t", tex.t, cmd_num),
-    ]
-    # filter lines
-    lines = [func for func in lines if func]
-    # add interval logic if needed
-    if len(lines) and tex.interval > 1:
-        # get interval and variable for tracking interval
-        interval, cur_interval = get_sts_interval_vars(variableName)
-        # pass each var and its value to variables
-        variables.extend([(interval, tex.interval), (cur_interval, tex.interval)])
-
-        # indent again for if statement
-        lines = [("\t" + func) for func in lines]
-
-        lines = [
-            f"\n\tif (--{cur_interval} <= 0) {{",
-            *lines,
-            f"\t\t{cur_interval} = {interval};",
-            "\t}",
-        ]
-    return variables, lines
-
-
-def get_tile_scroll_code(
-    variableName: str, scrollData: "FScrollData", textureIndex: int, commandIndex: int
-) -> Tuple[str, str]:
-    scrollInfo: FSetTileSizeScrollField = getattr(scrollData, f"tile_scroll_tex{textureIndex}")
-    if scrollInfo.s or scrollInfo.t:
-        variables = []
-        lines = []
-        static_variables, tex_lines = get_tex_sts_code(variableName, scrollInfo, commandIndex)
-
-        for variable, val in static_variables:
-            variables.append(f"\tstatic int {variable} = {val};")
-
-        lines.extend(tex_lines)
-
-        variables_str = "\n".join([line for line in variables if line]) + "\n"
-        lines_str = "\n".join([line for line in lines if line]) + "\n"
-
-        return variables_str, lines_str
-    else:
-        return "", ""
-
-
-def vertexScrollTemplate(
-    fScrollData, name, count, absFunc, signFunc, cosFunc, randomFloatFunc, randomSignFunc, segToVirtualFunc
-):
-    scrollDataFields = fScrollData.fields[0]
-    if scrollDataFields[0].animType == "None" and scrollDataFields[1].animType == "None":
-        return ""
-    data = [
-        "void scroll_" + name + "() {",
-        "\tint i = 0;",
-        f"\tint count = {count};",
-    ]
-    variables = ""
-    currentVars = ""
-    deltaCalculate = ""
-    checkOverflow = ""
-    scrolling = ""
-    increaseCurrentDelta = ""
-    for i in range(2):
-        field = "XYZ"[i]
-        axis = ["width", "height"][i]
-        if scrollDataFields[i].animType != "None":
-            data.append(f"\tint {axis} = {fScrollData.dimensions[i]} * 0x20;")
-            currentVars += "\tstatic int current" + field + " = 0;\n\tint delta" + field + ";\n"
-            checkOverflow += "\n".join(
-                (
-                    "\tif (" + absFunc + "(current" + field + ") > " + axis + ") {",
-                    (
-                        f"\t\tdelta{field} -= (int)(absi(current{field}) / {axis}) "
-                        f"* {axis} * {signFunc}(delta{field});"
-                    ),
-                    "\t}",
-                    "",
-                )
-            )
-            scrolling += f"\t\tvertices[i].n.tc[{i}] += delta{field};\n"
-            increaseCurrentDelta += f"\tcurrent{field} += delta{field};"
-            if scrollDataFields[i].animType == "Linear":
-                deltaCalculate += f"\tdelta{field} = (int)({scrollDataFields[i].speed} * 0x20) % {axis};\n"
-            elif scrollDataFields[i].animType == "Sine":
-                currentVars += "\n".join(
-                    (
-                        "\tstatic int time" + field + ";",
-                        "\tfloat amplitude" + field + " = " + str(scrollDataFields[i].amplitude) + ";",
-                        "\tfloat frequency" + field + " = " + str(scrollDataFields[i].frequency) + ";",
-                        "\tfloat offset" + field + " = " + str(scrollDataFields[i].offset) + ";",
-                        "",
-                    )
-                )
-                deltaCalculate += (
-                    "\tdelta"
-                    + field
-                    + " = (int)(amplitude"
-                    + field
-                    + " * frequency"
-                    + field
-                    + " * "
-                    + cosFunc
-                    + "((frequency"
-                    + field
-                    + " * time"
-                    + field
-                    + " + offset"
-                    + field
-                    + ") * (1024 * 16 - 1) / 6.28318530718) * 0x20);\n"
-                )
-                # Conversion from s10.5 to u16
-                # checkOverflow += '\tif (frequency' + field + ' * current' + field + ' / 2 > 6.28318530718) {\n' +\
-                # 	'\t\tcurrent' + field + ' -= 6.28318530718 * 2 / frequency' + field + ';\n\t}\n'
-                increaseCurrentDelta += "\ttime" + field + " += 1;"
-            elif scrollDataFields[i].animType == "Noise":
-                deltaCalculate += (
-                    "\tdelta"
-                    + field
-                    + " = (int)("
-                    + str(scrollDataFields[i].noiseAmplitude)
-                    + " * 0x20 * "
-                    + randomFloatFunc
-                    + "() * "
-                    + randomSignFunc
-                    + "()) % "
-                    + axis
-                    + ";\n"
-                )
-            else:
-                raise PluginError("Unhandled scroll type: " + str(scrollDataFields[i].animType))
-    return "\n".join(
-        (
-            "\n".join(data),
-            variables,
-            currentVars + "\tVtx *vertices = " + segToVirtualFunc + "(" + name + ");",
-            "",
-            deltaCalculate,
-            checkOverflow,
-            "\tfor (i = 0; i < count; i++) {",
-            scrolling + "\t}",
-            increaseCurrentDelta,
-            "}",
-            "",
-            "",
-        )
-    )
-
-
 class GfxFormatter:
     def __init__(self, scrollMethod: ScrollMethod, texArrayBitSize: int, seg2virtFuncName: Union[str, None]):
         self.scrollMethod: ScrollMethod = scrollMethod
@@ -2080,8 +1887,7 @@ class GfxFormatter:
         """
         return CScrollData()
 
-    # `layer`` argument used for Z64 overrides
-    def drawToC(self, f3d: F3D, gfxList: "GfxList", layer: Optional[str] = None) -> CData:
+    def drawToC(self, f3d: F3D, gfxList: "GfxList") -> CData:
         """
         Called for building the entry point DL for drawing a model.
         """
@@ -2235,64 +2041,6 @@ class GfxList:
         return data
 
 
-class FFogData:
-    def __init__(self, position=(985, 1000), color=(0, 0, 0, 1)):
-        self.position = tuple(position)
-        self.color = (round(color[0], 8), round(color[1], 8), round(color[2], 8), round(color[3], 8))
-
-    def __eq__(self, other):
-        return tuple(self.position) == tuple(other.position) and tuple(self.color) == tuple(other.color)
-
-    def makeKey(self):
-        return (self.position, self.color)
-
-    def requiresKey(self, material):
-        return material.set_fog and material.use_global_fog
-
-
-class FAreaData:
-    def __eq__(self, other):
-        return self.fog_data == other.fog_data
-
-    def __init__(self, fog_data):
-        self.fog_data = fog_data
-
-    def makeKey(self):
-        return self.fog_data.makeKey()
-
-    def requiresKey(self, material):
-        return self.fog_data and self.fog_data.requiresKey(material)
-
-
-class FGlobalData:
-    def __init__(self):
-        # dict of area index : FAreaData
-        self.area_data = {}
-        self.current_area_index = 1
-
-    def addAreaData(self, areaIndex: int, areaData: FAreaData):
-        if areaIndex in self.area_data:
-            raise ValueError("Error: Detected repeat FAreaData.")
-        self.area_data[areaIndex] = areaData
-        self.current_area_index = areaIndex
-
-    def getCurrentAreaData(self):
-        if len(self.area_data) == 0:
-            return None
-        else:
-            return self.area_data[self.current_area_index]
-
-    def getCurrentAreaKey(self, material):
-        if len(self.area_data) == 0:
-            return None
-        # No need to have area specific variants of a material if they don't use global fog.
-        # Without this, a non-global-fog material used across areas will have redefined duplicate light names.
-        elif not self.area_data[self.current_area_index].requiresKey(material):
-            return None
-        else:
-            return self.area_data[self.current_area_index].makeKey()
-
-
 class FImageKey:
     def __init__(
         self, image: bpy.types.Image, texFormat: str, palFormat: str, imagesSharingPalette: list[bpy.types.Image] = []
@@ -2406,7 +2154,7 @@ class FMesh:
         for triGroup in self.triangleGroups:
             staticData.append(triGroup.to_c(f3d, gfxFormatter))
 
-        dynamicData = gfxFormatter.drawToC(f3d, self.draw, layer=self.drawLayer)
+        dynamicData = gfxFormatter.drawToC(f3d, self.draw)
 
         for cmd_list in self.draw_overrides:
             dynamicData.append(cmd_list.to_c(f3d))
@@ -2426,8 +2174,8 @@ class FModel:
         self.lights: dict[str, Lights] = {}
         # dict of (texture, (texture format, palette format)) : FImage
         self.textures: dict[Union[FImageKey, FPaletteKey], FImage] = {}
-        # dict of (material, drawLayer, FAreaData): (FMaterial, (width, height))
-        self.materials: dict[Tuple[bpy.types.Material, str, FAreaData], Tuple[FMaterial, Tuple[int, int]]] = {}
+        # dict of (material, drawLayer): (FMaterial, (width, height))
+        self.materials: dict[Tuple[bpy.types.Material, str], Tuple[FMaterial, Tuple[int, int]]] = {}
         # dict of body part name : FMesh
         self.meshes: dict[str, FMesh] = {}
         # GfxList
@@ -2447,7 +2195,6 @@ class FModel:
         self.DLFormat: "DLFormat" = DLFormat
         self.matWriteMethod: GfxMatWriteMethod = matWriteMethod
         self.no_light_direction = False
-        self.global_data: FGlobalData = FGlobalData()
         self.texturesSavedLastExport: int = 0  # hacky
 
     def processTexRefNonCITextures(self, fMaterial: FMaterial, material: bpy.types.Material, index: int):
@@ -3042,9 +2789,7 @@ class FMaterial:
         self.mat_only_DL = GfxList(f"mat_only_{name}", GfxListTag.Material, DLFormat)
         self.texture_DL = GfxList(f"tex_{name}", GfxListTag.Material, DLFormat.Static)
 
-        self.revert: Optional[GfxList] = None
-        if bpy.context.scene.gameEditorMode not in {"OOT", "MM"}:
-            self.revert = GfxList(f"mat_revert_{name}", GfxListTag.MaterialRevert, DLFormat.Static)
+        self.revert: Optional[GfxList] = GfxList(f"mat_revert_{name}", GfxListTag.MaterialRevert, DLFormat.Static)
 
         self.DLFormat = DLFormat
         self.scrollData = FScrollData()
@@ -3406,7 +3151,6 @@ def gsSPNoOp(f3d):
 # base class for gbi macros
 @dataclass(unsafe_hash=True)
 class GbiMacro:
-    _segptrs = False
     _ptr_amp = False
     _hex = 0  # If nonzero, write int values as hex with specified digits
 
@@ -3438,8 +3182,6 @@ class GbiMacro:
 
     def getattr_virtual(self, field, static):
         if hasattr(field, "name"):
-            if self._segptrs and not static and bpy.context.scene.gameEditorMode == "Homebrew":
-                return f"segmented_to_virtual({field.name})"
             if self._ptr_amp:
                 return f"&{field.name}"
             else:
@@ -3486,7 +3228,6 @@ class SPVertex(GbiMacro):
     offset: int
     count: int
     index: int
-    _segptrs = True  # call segmented_to_virtual in to_c method
 
     def to_binary(self, f3d, segments):
         vertPtr = int.from_bytes(
@@ -3509,10 +3250,7 @@ class SPVertex(GbiMacro):
 
     def to_c(self, static=True):
         header = "gsSPVertex(" if static else "gSPVertex(glistp++, "
-        if not static and bpy.context.scene.gameEditorMode == "Homebrew":
-            header += "segmented_to_virtual(" + self.vertList.name + " + " + str(self.offset) + ")"
-        else:
-            header += self.vertList.name + " + " + str(self.offset)
+        header += self.vertList.name + " + " + str(self.offset)
         return header + ", " + str(self.count) + ", " + str(self.index) + ")"
 
 
@@ -3547,10 +3285,7 @@ class SPDisplayList(GbiMacro):
             return "gsSPDisplayList(" + self.displayList.name + ")"
         elif self.displayList.DLFormat == DLFormat.Static:
             header = "gSPDisplayList(glistp++, "
-            if bpy.context.scene.gameEditorMode == "Homebrew":
-                return header + "segmented_to_virtual(" + self.displayList.name + "))"
-            else:
-                return header + self.displayList.name + ")"
+            return header + self.displayList.name + ")"
         else:
             return "glistp = " + self.displayList.name + "(glistp)"
 
@@ -4051,7 +3786,6 @@ class SPLight(GbiMacro):
     # n is macro name (string)
     light: int  # start address of light
     n: str
-    _segptrs = True  # call segmented_to_virtual in to_c method
     _size = LIGHT_SIZE
 
     def to_binary(self, f3d, segments):
@@ -4138,10 +3872,7 @@ class SPSetLights(GbiMacro):
     def to_c(self, static=True):
         n = len(self.lights.l)
         header = f"gsSPSetLights{n}(" if static else f"gSPSetLights{n}(glistp++, "
-        if not static and bpy.context.scene.gameEditorMode == "Homebrew":
-            header += f"(*(Lights{n}*) segmented_to_virtual(&{self.lights.name}))"
-        else:
-            header += self.lights.name
+        header += self.lights.name
         return header + ")"
 
     def size(self, f3d):
@@ -4679,7 +4410,6 @@ class DPSetTextureImage(GbiMacro):
     siz: str
     width: int
     image: FImage
-    _segptrs = True  # calls segmented_to_virtual on name when needed
 
     def to_binary(self, f3d, segments):
         fmt = f3d.G_IM_FMT_VARS[self.fmt]

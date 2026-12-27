@@ -288,7 +288,6 @@ enumBlendMix = [
 ]
 
 enumRenderModesCycle1 = [
-    # ('Use Draw Layer', 'Use Draw Layer', 'Use Draw Layer'),
     ("G_RM_ZB_OPA_SURF", "Background", "G_RM_ZB_OPA_SURF"),
     ("G_RM_AA_ZB_OPA_SURF", "Opaque", "G_RM_AA_ZB_OPA_SURF"),
     ("G_RM_AA_ZB_OPA_DECAL", "Opaque Decal", "G_RM_AA_ZB_OPA_DECAL"),
@@ -312,7 +311,6 @@ enumRenderModesCycle1 = [
 ]
 
 enumRenderModesCycle2 = [
-    # ('Use Draw Layer', 'Use Draw Layer', 'Use Draw Layer'),
     ("G_RM_ZB_OPA_SURF2", "Background", "G_RM_ZB_OPA_SURF2"),
     ("G_RM_AA_ZB_OPA_SURF2", "Opaque", "G_RM_AA_ZB_OPA_SURF2"),
     ("G_RM_AA_ZB_OPA_DECAL2", "Opaque Decal", "G_RM_AA_ZB_OPA_DECAL2"),

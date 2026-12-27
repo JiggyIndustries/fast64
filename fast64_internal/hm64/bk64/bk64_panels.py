@@ -529,7 +529,7 @@ class BK64_MaterialPanel(BK64_Panel):
         if material.hm64_bk64_anim_tex != "NONE":
             prop_split(col, material, "hm64_bk64_anim_slot", "Model Slot")
             prop_split(col, material, "hm64_bk64_anim_rate", "Frames Per Second")
-            # anything but Individual, which adds a name field only OoT reads
+            # Individual adds a name field BK doesn't use
             drawTextureArray(col.box().column(), material.flipbookGroup.flipbook0.textures, 0, "Array")
             box = col.box().column()
             box.label(text="List every frame, starting with the one the material samples.")

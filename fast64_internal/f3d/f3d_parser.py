@@ -1,4 +1,3 @@
-import bmesh
 import bpy
 import mathutils
 import re
@@ -20,9 +19,7 @@ from .f3d_material_helpers import F3DMaterial_UpdateLock
 
 from .f3d_material import (
     createF3DMat,
-    update_preset_manual,
     all_combiner_uses,
-    ootEnumDrawLayers,
     TextureProperty,
     F3DMaterialProperty,
     update_node_values_of_material,
@@ -83,149 +80,6 @@ def getExportRotation(forwardAxisEnum, convertTransformMatrix):
     return convertTransformMatrix.to_quaternion() @ localToBlenderRotation
 
 
-def F3DtoBlenderObject(romfile, startAddress, scene, newname, transformMatrix, segmentData, shadeSmooth):
-    mesh = bpy.data.meshes.new(newname + "-mesh")
-    obj = bpy.data.objects.new(newname, mesh)
-    scene.collection.objects.link(obj)
-    createBlankMaterial(obj)
-
-    bMesh = bmesh.new()
-    bMesh.from_mesh(mesh)
-
-    parseF3DBinary(romfile, startAddress, scene, bMesh, obj, transformMatrix, newname, segmentData, [None] * 16 * 16)
-
-    # bmesh.ops.rotate(bMesh, cent = [0,0,0],
-    # 	matrix = blenderToSM64Rotation,
-    # 	verts = bMesh.verts)
-    bMesh.to_mesh(mesh)
-    bMesh.free()
-    mesh.update()
-
-    if shadeSmooth:
-        selectSingleObject(obj)
-        bpy.ops.object.shade_smooth()
-
-    return obj
-
-
-def cmdToPositiveInt(cmd):
-    return cmd if cmd >= 0 else 256 + cmd
-
-
-def parseF3DBinary(romfile, startAddress, scene, bMesh, obj, transformMatrix, groupName, segmentData, vertexBuffer):
-    f3d = F3D("F3D")
-    currentAddress = startAddress
-    romfile.seek(currentAddress)
-    command = romfile.read(8)
-
-    faceSeq = bMesh.faces
-    vertSeq = bMesh.verts
-    uv_layer = bMesh.loops.layers.uv.verify()
-    deform_layer = bMesh.verts.layers.deform.verify()
-    vertexGroup = getOrMakeVertexGroup(obj, groupName)
-    groupIndex = vertexGroup.index
-
-    textureSize = [32, 32]
-
-    currentTextureAddr = -1
-    jumps = [startAddress]
-
-    # Used for remove_double op at end
-    vertList = []
-
-    while len(jumps) > 0:
-        # FD, FC, B7 (tex, shader, geomode)
-        # print(format(command[0], '#04x') + ' at ' + hex(currentAddress))
-        if command[0] == cmdToPositiveInt(f3d.G_TRI1):
-            try:
-                newVerts = interpretDrawTriangle(
-                    command, vertexBuffer, faceSeq, vertSeq, uv_layer, deform_layer, groupIndex
-                )
-                vertList.extend(newVerts)
-            except TypeError:
-                print("Ignoring triangle from unloaded vertices.")
-
-        elif command[0] == cmdToPositiveInt(f3d.G_VTX):
-            interpretLoadVertices(romfile, vertexBuffer, transformMatrix, command, segmentData)
-
-        # Note: size can usually be indicated in LoadTile / LoadBlock.
-        elif command[0] == cmdToPositiveInt(f3d.G_SETTILESIZE):
-            textureSize = interpretSetTileSize(int.from_bytes(command[4:8], "big"))
-
-        elif command[0] == cmdToPositiveInt(f3d.G_DL):
-            if command[1] == 0:
-                jumps.append(currentAddress)
-            currentAddress = decodeSegmentedAddr(command[4:8], segmentData=segmentData)
-            romfile.seek(currentAddress)
-            command = romfile.read(8)
-            continue
-
-        elif command[0] == cmdToPositiveInt(f3d.G_ENDDL):
-            currentAddress = jumps.pop()
-
-        elif command[0] == cmdToPositiveInt(f3d.G_SETGEOMETRYMODE):
-            pass
-        elif command[0] == cmdToPositiveInt(f3d.G_SETCOMBINE):
-            pass
-
-        elif command[0] == cmdToPositiveInt(f3d.G_SETTIMG):
-            currentTextureAddr = interpretSetTImage(command, segmentData)
-
-        elif command[0] == cmdToPositiveInt(f3d.G_LOADBLOCK):
-            # for now only 16bit RGBA is supported.
-            interpretLoadBlock(command, romfile, currentTextureAddr, textureSize, "RGBA", 16)
-
-        elif command[0] == cmdToPositiveInt(f3d.G_SETTILE):
-            interpretSetTile(int.from_bytes(command[4:8], "big"), None)
-
-        else:
-            pass
-            # print(format(command[0], '#04x') + ' at ' + hex(currentAddress))
-
-        currentAddress += 8
-        romfile.seek(currentAddress)
-        command = romfile.read(8)
-
-    bmesh.ops.remove_doubles(bMesh, verts=vertList, dist=0.0001)
-    return vertexBuffer
-
-
-def getPosition(vertexBuffer, index):
-    xStart = index * 16 + 0
-    yStart = index * 16 + 2
-    zStart = index * 16 + 4
-
-    xBytes = vertexBuffer[xStart : xStart + 2]
-    yBytes = vertexBuffer[yStart : yStart + 2]
-    zBytes = vertexBuffer[zStart : zStart + 2]
-
-    x = int.from_bytes(xBytes, "big", signed=True) / bpy.context.scene.fast64.sm64.blender_to_sm64_scale
-    y = int.from_bytes(yBytes, "big", signed=True) / bpy.context.scene.fast64.sm64.blender_to_sm64_scale
-    z = int.from_bytes(zBytes, "big", signed=True) / bpy.context.scene.fast64.sm64.blender_to_sm64_scale
-
-    return (x, y, z)
-
-
-def getNormalorColor(vertexBuffer, index, isNormal=True):
-    xByte = bytes([vertexBuffer[index * 16 + 12]])
-    yByte = bytes([vertexBuffer[index * 16 + 13]])
-    zByte = bytes([vertexBuffer[index * 16 + 14]])
-    wByte = bytes([vertexBuffer[index * 16 + 15]])
-
-    if isNormal:
-        x = int.from_bytes(xByte, "big", signed=True)
-        y = int.from_bytes(yByte, "big", signed=True)
-        z = int.from_bytes(zByte, "big", signed=True)
-        return (x, y, z)
-
-    else:  # vertex color
-        r = int.from_bytes(xByte, "big") / 255
-        g = int.from_bytes(yByte, "big") / 255
-        b = int.from_bytes(zByte, "big") / 255
-        a = int.from_bytes(wByte, "big") / 255
-        return (r, g, b, a)
-
-
 def getUV(vertexBuffer, index, textureDimensions=[32, 32]):
     uStart = index * 16 + 8
     vStart = index * 16 + 10
@@ -243,98 +97,8 @@ def getUV(vertexBuffer, index, textureDimensions=[32, 32]):
 
     return (u, v)
 
-
-def interpretSetTile(data, texture):
-    clampMirrorFlags = bitMask(data, 18, 2)
-
-
-def interpretSetTileSize(data):
-    hVal = bitMask(data, 0, 12)
-    wVal = bitMask(data, 12, 12)
-
-    height = hVal >> 2 + 1
-    width = wVal >> 2 + 1
-
-    return (width, height)
-
-
-def interpretLoadVertices(romfile, vertexBuffer, transformMatrix, command, segmentData=None):
-    command = int.from_bytes(command, "big", signed=True)
-
-    numVerts = bitMask(command, 52, 4) + 1
-    startIndex = bitMask(command, 48, 4)
-    dataLength = bitMask(command, 32, 16)
-    segmentedAddr = bitMask(command, 0, 32)
-
-    dataStartAddr = decodeSegmentedAddr(segmentedAddr.to_bytes(4, "big"), segmentData=segmentData)
-
-    romfile.seek(dataStartAddr)
-    data = romfile.read(dataLength)
-
-    for i in range(numVerts):
-        vert = Vector(readVectorFromShorts(data, i * 16))
-        vert = transformMatrix @ vert
-        transformedVert = bytearray(6)
-        writeVectorToShorts(transformedVert, 0, vert)
-
-        start = (startIndex + i) * 16
-        vertexBuffer[start : start + 6] = transformedVert
-        vertexBuffer[start + 6 : start + 16] = data[i * 16 + 6 : i * 16 + 16]
-
-
-# Note the divided by 0x0A, which is due to the way BF command stores indices.
-# Without this the triangles are drawn incorrectly.
-def interpretDrawTriangle(command, vertexBuffer, faceSeq, vertSeq, uv_layer, deform_layer, groupIndex):
-    verts = [None, None, None]
-
-    index0 = int(command[5] / 0x0A)
-    index1 = int(command[6] / 0x0A)
-    index2 = int(command[7] / 0x0A)
-
-    vert0 = Vector(getPosition(vertexBuffer, index0))
-    vert1 = Vector(getPosition(vertexBuffer, index1))
-    vert2 = Vector(getPosition(vertexBuffer, index2))
-
-    verts[0] = vertSeq.new(vert0)
-    verts[1] = vertSeq.new(vert1)
-    verts[2] = vertSeq.new(vert2)
-
-    tri = faceSeq.new(verts)
-
-    # Assign vertex group
-    for vert in tri.verts:
-        vert[deform_layer][groupIndex] = 1
-
-    loopIndex = 0
-    for loop in tri.loops:
-        loop[uv_layer].uv = Vector(getUV(vertexBuffer, int(command[5 + loopIndex] / 0x0A)))
-        loopIndex += 1
-
-    return verts
-
-
-def interpretSetTImage(command, levelData):
-    segmentedAddr = command[4:8]
-    return decodeSegmentedAddr(segmentedAddr, levelData)
-
-
-def interpretLoadBlock(command, romfile, textureStart, textureSize, colorFormat, colorDepth):
-    numTexels = ((int.from_bytes(command[6:8], "big")) >> 12) + 1
-
     # This is currently broken.
     # createNewTextureMaterial(romfile, textureStart, textureSize, numTexels, colorFormat, colorDepth, obj)
-
-
-def printvbuf(vertexBuffer):
-    for i in range(0, int(len(vertexBuffer) / 16)):
-        print(getPosition(vertexBuffer, i))
-        print(getNormalorColor(vertexBuffer, i))
-        print(getUV(vertexBuffer, i))
-
-
-def createBlankMaterial(obj):
-    material = createF3DMat(obj)
-    update_preset_manual(material, bpy.context)
 
 
 def createNewTextureMaterial(romfile, textureStart, textureSize, texelCount, colorFormat, colorDepth, obj):
@@ -465,7 +229,6 @@ class F3DContext:
         self.materialContext.f3d_update_flag = True  # Don't want visual updates while parsing
         # If this is not disabled, then tex_scale will auto-update on manual node update.
         self.materialContext.f3d_mat.scale_autoprop = False
-        self.draw_layer_prop: str | None = None
         self.vertOverride: type[F3DVert] = F3DVert
         self.initContext()
 
@@ -881,16 +644,11 @@ class F3DContext:
         else:
             return getattr(self.f3d, self.f3d.IM_SIZ[size] + suffix)
 
-    def getImagePathFromInclude(self, path, skip_base_path: bool = False):
+    def getImagePathFromInclude(self, path):
         if self.basePath is None:
             raise PluginError("Cannot load texture from " + path + " without any provided base path.")
 
         imagePathRelative = path[:-5] + "png"
-
-        # OoT already got the full path so no need to do that
-        if skip_base_path:
-            return imagePathRelative
-
         imagePath = os.path.join(self.basePath, imagePathRelative)
 
         # handle custom imports, where relative paths don't make sense
@@ -2031,15 +1789,12 @@ def parseF3D(
     transformMatrix: mathutils.Matrix,
     limbName: str,
     boneName: str,
-    drawLayer: str,
     f3dContext: F3DContext,
     callClearMaterial: bool,
 ):
     f3dContext.matrixData[limbName] = transformMatrix
     f3dContext.setCurrentTransform(limbName)
     f3dContext.limbToBoneName[limbName] = boneName
-    if f3dContext.draw_layer_prop is not None:
-        setattr(f3dContext.mat().draw_layer, f3dContext.draw_layer_prop, drawLayer)
 
     # vertexGroup = getOrMakeVertexGroup(obj, boneName)
     # groupIndex = vertexGroup.index
@@ -2061,7 +1816,7 @@ def parseDLData(dlData: str, dlName: str):
     dlCommandData = matchResult.group(1)
 
     if "#include" in dlCommandData:
-        dlCommandData = get_include_data(dlCommandData, strip=True)
+        raise PluginError("Display list data with an #include isn't supported.")
 
     # recursive regex not available in re
     # dlCommands = [(match.group(1), [param.strip() for param in match.group(2).split(",")]) for match in \
@@ -2087,8 +1842,6 @@ def parseVertexData(
     pathMatch = re.search(r'\#include\s*"([^"]*)"', data)
     if pathMatch is not None:
         path = pathMatch.group(1)
-        if bpy.context.scene.gameEditorMode in {"OOT", "MM"}:
-            path = str(oot_get_assets_path(path, check_exists=False))
         data = readFile(f3dContext.getVTXPathFromInclude(path))
 
     f3d = f3dContext.f3d
@@ -2193,10 +1946,7 @@ def parseTextureData(dlData, textureName, f3dContext, imageFormat, imageSize, wi
     pathMatch = re.search(r'\#include\s*"(.*?)"', data, re.DOTALL)
     if pathMatch is not None:
         path = pathMatch.group(1)
-        is_oot = bpy.context.scene.gameEditorMode in {"OOT", "MM"}
-        if is_oot:
-            path = str(oot_get_assets_path(path, check_exists=False))
-        originalImage = bpy.data.images.load(f3dContext.getImagePathFromInclude(path, is_oot))
+        originalImage = bpy.data.images.load(f3dContext.getImagePathFromInclude(path))
         imageName = originalImage.name
         image = originalImage.copy()
         image.pack()
@@ -2352,53 +2102,12 @@ def getImportData(filepaths):
     return data
 
 
-def parseMatrices(sceneData: str, f3dContext: F3DContext, importScale: float = 1):
-    finditer = list(re.finditer(rf"Mtx\s*([a-zA-Z0-9\_]+)\s*=\s*\{{(.*?)\}}\s*;", sceneData, flags=re.DOTALL))
-
-    # newer assets system
-    if len(finditer) == 0:
-        finditer = list(re.finditer(r"Mtx\s*([a-zA-Z0-9\_]+)\s*=\s*(.*?)\s*;", sceneData, flags=re.DOTALL))
-
-    for match in finditer:
-        name = "&" + match.group(1)
-        data = match.group(2)
-        matrix = mathutils.Matrix()
-
-        if "#include" in data:
-            match = re.search(r".*\((.*?)\)", get_include_data(data, strip=True), re.DOTALL | re.MULTILINE)
-            assert match is not None
-            raw_matrix = match.group(1).split(",")
-            for i in range(4):
-                for j in range(4):
-                    matrix[i][j] = float(raw_matrix[i * 4 + j].removesuffix("f"))
-        else:
-            values = [hexOrDecInt(value.strip()) for value in data.split(",") if value.strip() != ""]
-
-            trueValues = []
-            for n in range(8):
-                valueInt = int.from_bytes(values[n].to_bytes(4, "big", signed=True), "big", signed=False)
-                valueFrac = int.from_bytes(values[n + 8].to_bytes(4, "big", signed=True), "big", signed=False)
-                int1 = values[n] >> 16
-                int2 = int.from_bytes((valueInt & (2**16 - 1)).to_bytes(2, "big", signed=False), "big", signed=True)
-                frac1 = valueFrac >> 16
-                frac2 = valueFrac & (2**16 - 1)
-                trueValues.append(int1 + (frac1 / (2**16)))
-                trueValues.append(int2 + (frac2 / (2**16)))
-
-            for i in range(4):
-                for j in range(4):
-                    matrix[j][i] = trueValues[i * 4 + j]
-
-        f3dContext.addMatrix(name, mathutils.Matrix.Scale(importScale, 4) @ matrix)
-
-
 def importMeshC(
     data: str,
     name: str,
     scale: float,
     removeDoubles: bool,
     importNormals: bool,
-    drawLayer: str,
     f3dContext: F3DContext,
     callClearMaterial: bool = True,
 ) -> bpy.types.Object:
@@ -2408,7 +2117,7 @@ def importMeshC(
 
     transformMatrix = mathutils.Matrix.Scale(1 / scale, 4)
 
-    parseF3D(data, name, transformMatrix, name, name, drawLayer, f3dContext, True)
+    parseF3D(data, name, transformMatrix, name, name, f3dContext, True)
     f3dContext.createMesh(obj, removeDoubles, importNormals, callClearMaterial)
 
     applyRotation([obj], math.radians(-90), "X")
@@ -2436,7 +2145,6 @@ class F3D_ImportDL(bpy.types.Operator):
 
             removeDoubles = context.scene.DLRemoveDoubles
             importNormals = context.scene.DLImportNormals
-            drawLayer = context.scene.DLImportDrawLayer
 
             data = getImportData([importPath])
 
@@ -2446,7 +2154,6 @@ class F3D_ImportDL(bpy.types.Operator):
                 scaleValue,
                 removeDoubles,
                 importNormals,
-                drawLayer,
                 F3DContext(get_F3D_GBI(), basePath, createF3DMat(None)),
             )
 
@@ -2501,7 +2208,6 @@ class F3D_ImportDLPanel(bpy.types.Panel):
         prop_split(col, context.scene, "DLImportPath", "File")
         prop_split(col, context.scene, "DLImportBasePath", "Base Path")
         prop_split(col, context.scene, "blenderF3DScale", "Scale")
-        prop_split(col, context.scene, "DLImportDrawLayer", "Draw Layer")
         col.prop(context.scene, "DLRemoveDoubles")
         col.prop(context.scene, "DLImportNormals")
 
@@ -2534,7 +2240,6 @@ def f3d_parser_register():
     bpy.types.Scene.DLImportBasePath = bpy.props.StringProperty(name="Directory", subtype="FILE_PATH")
     bpy.types.Scene.DLRemoveDoubles = bpy.props.BoolProperty(name="Remove Doubles", default=True)
     bpy.types.Scene.DLImportNormals = bpy.props.BoolProperty(name="Import Normals", default=True)
-    bpy.types.Scene.DLImportDrawLayer = bpy.props.EnumProperty(name="Draw Layer", items=ootEnumDrawLayers)
     bpy.types.Scene.DLImportOtherFiles = bpy.props.CollectionProperty(type=ImportFileProperty)
     bpy.types.Scene.DLImportOtherFilesIndex = bpy.props.IntProperty()
 
@@ -2547,7 +2252,6 @@ def f3d_parser_unregister():
     del bpy.types.Scene.DLImportPath
     del bpy.types.Scene.DLRemoveDoubles
     del bpy.types.Scene.DLImportNormals
-    del bpy.types.Scene.DLImportDrawLayer
     del bpy.types.Scene.DLImportBasePath
     del bpy.types.Scene.DLImportOtherFiles
     del bpy.types.Scene.DLImportOtherFilesIndex

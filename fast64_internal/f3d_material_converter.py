@@ -5,7 +5,6 @@ from bpy.utils import register_class, unregister_class
 from .f3d.f3d_material import *
 from .f3d.f3d_material_helpers import node_tree_copy
 from .utility import *
-from bl_operators.presets import AddPresetBase
 
 
 def upgrade_f3d_version_all_meshes() -> None:
@@ -19,8 +18,6 @@ def upgrade_f3d_version_all_meshes() -> None:
             deleteGroups.append(node_tree)
     for deleteGroup in deleteGroups:
         bpy.data.node_groups.remove(deleteGroup)
-
-    set_best_draw_layer_for_materials()
 
     # Dict of non-f3d materials : converted f3d materials
     # handles cases where materials are used in multiple objects
@@ -37,99 +34,8 @@ def upgradeF3DVersionOneObject(obj, materialDict, f3d_node_tree: bpy.types.NodeT
             materialDict[material] = material
 
 
-V4PresetName = {
-    "Unlit Texture": "sm64_unlit_texture",
-    "Unlit Texture Cutout": "sm64_unlit_texture_cutout",
-    "Shaded Solid": "sm64_shaded_solid",
-    "Shaded Texture": "sm64_shaded_texture",
-    "Shaded Texture Cutout": "sm64_shaded_texture_cutout",
-    "Shaded Texture Transparent": "sm64_shaded_texture_transparent",
-    "Environment Mapped": "sm64_environment_map",
-    "Decal On Shaded Solid": "sm64_decal",
-    "Vertex Colored Texture": "sm64_vertex_colored_texture",
-    "Fog Shaded Texture": "sm64_fog_shaded_texture",
-    "Fog Shaded Texture Cutout": "sm64_fog_shaded_texture_cutout",
-    "Fog Shaded Texture Transparent": "sm64_fog_shaded_texture_transparent",
-    "Vertex Colored Texture Transparent": "sm64_vertex_colored_texture_transparent",
-    "Shaded Noise": "sm64_shaded_noise",
-}
-
-
-def getV4PresetName(name):
-    newName = None
-    if name in V4PresetName:
-        newName = V4PresetName[name]
-    else:
-        newName = "Custom"
-    return newName
-
-
-def get_group_from_polygon(obj: bpy.types.Object, polygon: bpy.types.MeshPolygon):
-    sample_vert: bpy.types.MeshVertex = obj.data.vertices[polygon.vertices[0]]
-    if len(sample_vert.groups):
-        g: bpy.types.VertexGroupElement = None
-        for g in sample_vert.groups:
-            if g.weight > 0.99:
-                return obj.vertex_groups[sample_vert.groups[0].group]
-    return None
-
-
 def has_valid_mat_ver(material: bpy.types.Material):
     return getattr(material, "mat_ver", -1) >= 1
-
-
-def set_best_draw_layer_for_materials():
-    bone_map = {}
-    for armature in bpy.data.armatures:
-        bone: bpy.types.Bone = None
-        for bone in armature.bones:
-            bone_map[bone.name] = bone
-
-    finished_mats = set()
-
-    objects = bpy.data.objects
-    obj: bpy.types.Object = None
-    for obj in objects:
-        if obj.type != "MESH" or len(obj.material_slots) < 1:
-            continue
-
-        p: bpy.types.MeshPolygon = None
-        for p in obj.data.polygons:
-            mat: bpy.types.Material = obj.material_slots[p.material_index].material
-            if not has_valid_mat_ver(mat) or mat.mat_ver >= 4 or mat.name in finished_mats:
-                continue
-            mat.f3d_update_flag = True
-            # default to object's draw layer
-            with bpy.context.temp_override(material=mat):
-                mat.f3d_mat.draw_layer.sm64 = obj.draw_layer_static
-
-            if len(obj.vertex_groups) == 0:
-                continue  # object doesn't have vertex groups
-
-            # get vertex group in the polygon
-            group = get_group_from_polygon(obj, p)
-            if isinstance(group, bpy.types.VertexGroup):
-                # check for matching bone from group name
-                bone = bone_map.get(group.name)
-                if bone is not None:
-                    mat.f3d_update_flag = True
-                    # override material draw later with bone's draw layer
-                    with bpy.context.temp_override(material=mat):
-                        mat.f3d_mat.draw_layer.sm64 = bone.draw_layer
-            finished_mats.add(mat.name)
-
-    for obj in objects:
-        if obj.type != "MESH":
-            continue
-        for mat_slot in obj.material_slots:
-            mat: bpy.types.Material = mat_slot.material
-            if not has_valid_mat_ver(mat) or mat.mat_ver >= 4 or mat.name in finished_mats:
-                continue
-
-            mat.f3d_update_flag = True
-            with bpy.context.temp_override(material=mat):
-                mat.f3d_mat.draw_layer.sm64 = obj.draw_layer_static
-            finished_mats.add(mat.name)
 
 
 def convertF3DtoNewVersion(
@@ -138,12 +44,6 @@ def convertF3DtoNewVersion(
     try:
         if not has_valid_mat_ver(material):
             return
-        if material.mat_ver > 3:
-            oldPreset = AddPresetBase.as_filename(material.f3d_mat.presetName)
-        else:
-            oldPreset = material.get("f3d_preset")
-
-        update_preset_manual_v4(material, getV4PresetName(oldPreset))
         # HACK: We can´t just lock, so make is_f3d temporarly false
         material.is_f3d, material.f3d_update_flag = False, True
         # Convert before node tree changes, as old materials store some values in the actual nodes

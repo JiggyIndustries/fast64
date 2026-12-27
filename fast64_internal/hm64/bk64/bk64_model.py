@@ -1680,7 +1680,6 @@ def export_bk64_model(context, root_obj, settings, shapes=None, collision_only=N
                         f"{settings.name}_{bone.name}",
                         True,  # convertTextureData, we need N64 bytes not a png
                         False,  # revertMatAtEnd
-                        None,
                     )
                     if fMeshes:
                         drawn.append((_draw_position(key, place), key[:3], list(fMeshes.values())))

@@ -192,13 +192,7 @@ class Fast64GlTFSettings(PropertyGroup):
         col.prop(self, "verbose")
 
         game_mode = scene.gameEditorMode
-        if game_mode == "Homebrew":
-            multilineLabel(
-                col.box(),
-                "Homebrew mode does not\nimplement any extensions",
-                icon="INFO",
-            )
-        elif not getattr(self, game_mode.lower(), None):
+        if not getattr(self, game_mode.lower(), None):
             multilineLabel(
                 col.box(),
                 f"Current game mode ({game_mode})\nnot implemented",

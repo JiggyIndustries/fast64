@@ -80,7 +80,6 @@ def load_repo_settings(scene: Scene, path: os.PathLike, skip_if_no_auto_load=Fal
     fast64_settings.from_repo_settings(data)
     set_prop_if_in_data(scene, "f3d_type", data, "microcode")
     set_prop_if_in_data(scene, "saveTextures", data, "saveTextures")
-    set_prop_if_in_data(scene, "exportInlineF3D", data, "bleedAndInline")
     set_prop_if_in_data(scene, "ignoreTextureRestrictions", data, "ignoreTextureRestrictions")
     set_prop_if_in_data(scene, "packed_normals_algorithm", data, "packedNormalsAlgorithm")
 
@@ -99,7 +98,6 @@ def save_repo_settings(scene: Scene, path: os.PathLike):
     data["microcode"] = scene.f3d_type
     if scene.f3d_type in {"F3DEX3", "T3D"}:
         data["packedNormalsAlgorithm"] = scene.packed_normals_algorithm
-    data["bleedAndInline"] = scene.exportInlineF3D
     data["saveTextures"] = scene.saveTextures
     data["ignoreTextureRestrictions"] = scene.ignoreTextureRestrictions
     rdp_defaults: RDPSettings = scene.world.rdp_defaults

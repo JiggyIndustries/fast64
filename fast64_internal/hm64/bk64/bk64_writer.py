@@ -145,7 +145,6 @@ def saveStaticModel(
     ownerName: str,
     convertTextureData,
     revertMatAtEnd: bool,
-    drawLayerField,
 ):
     if len(obj.data.polygons) == 0:
         return None
@@ -169,12 +168,8 @@ def saveStaticModel(
     for material_index, faces in faces_by_mat.items():
         material = obj.material_slots[material_index].material
 
-        if drawLayerField is not None and material.mat_ver > 3:
-            drawLayer = getattr(material.f3d_mat.draw_layer, drawLayerField)
-            drawLayerName = drawLayer
-        else:
-            drawLayer = fModel.getDrawLayerV3(obj)
-            drawLayerName = None
+        drawLayer = fModel.getDrawLayerV3(obj)
+        drawLayerName = None
 
         if drawLayer not in fMeshes:
             fMesh = fModel.addMesh(obj.original_name, ownerName, drawLayerName, False, obj)
