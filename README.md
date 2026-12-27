@@ -1,7 +1,7 @@
 # Fast64
 
 > [!IMPORTANT]
-> This is the updated version of HM's fork of Fast64.
+> This is Jiggy Industries' fork of HM's Fast64, for Banjo-Kazooie.
 
 This requires Blender 3.2 - 5.1.2. Blender 4.0+ is recommended.
 
@@ -15,7 +15,7 @@ Make sure to save often, as this plugin is prone to crashing when creating mater
 
 ### Example models can be found [here](https://github.com/Fast-64/fast64-models)
 
-Fast64 features an updater (which can also be used to try out in testing features and bugfixes), [follow these instructions to use it](https://fast64.readthedocs.io/en/latest/common/updater/updater.html)
+Fast64 (BK64) installs updates from this repo's releases. Check for one under its entry in Edit -> Preferences -> Add-Ons.
 
 ### Credits
 Thanks to anonymous_moose, Cheezepin, Rovert, and especially InTheBeef for testing.
@@ -30,7 +30,7 @@ We have a Discord server for support as well as development [here](https://disco
 4. [ Banjo-Kazooie ](/fast64_internal/hm64/bk64/README.md)
 
 ### Installation
-Download the repository as a zip file. In Blender, go to Edit -> Preferences -> Add-Ons and click the "Install" button to install the plugin from the zip file. Find the Fast64 addon in the addon list and enable it. If it does not show up, go to Edit -> Preferences -> Save&Load and make sure 'Auto Run Python Scripts' is enabled.
+Download [`fast64_bk64.zip`](https://github.com/JiggyIndustries/fast64/releases/latest/download/fast64_bk64.zip) from the latest release. In Blender, go to Edit -> Preferences -> Add-Ons and click the "Install" button to install the plugin from the zip file. Find Fast64 (BK64) in the addon list and enable it. It installs into a separate folder, so HM's Fast64 can stay installed beside it, but only one can be enabled at a time. If it does not show up, go to Edit -> Preferences -> Save&Load and make sure 'Auto Run Python Scripts' is enabled.
 
 ### Tool Locations
 The tools can be found in the properties sidebar under the 'Fast64' tab (toggled by pressing N).
@@ -102,10 +102,8 @@ Make sure the `black --version` is 23. Install a 23 version with `pip install 'b
 
 #### Updater notes
 
-Be careful if testing the updater when using git, it may mess up the .git folder in some cases.
+Every push to `main` runs the Release workflow. It publishes the add-on as `fast64_bk64.zip` on a release named `build-<n>`, and removes the build before it. The zip carries `build_number.py`, and the updater offers any release with a higher number.
+
+A source checkout doesn't have `build_number.py`, so its updater only links to the release page instead of installing over the checkout.
 
 Also see the extensive documentation in the https://github.com/CGCookie/blender-addon-updater README.
-
-The "Update directly to main" button uses `bl_info["version"]` as the current version, and versions parsed from git tags as other versions. This means that to create a new version, the `bl_info` version should be bumped and a corresponding tag should be created (for example `"version": (1, 0, 2),` and a `v1.0.2` tag). This tag will then be available to update to, if it denotes a version that is more recent than the current version.
-
-The "Install main / old version" button will install the latest revision from the `main` branch.

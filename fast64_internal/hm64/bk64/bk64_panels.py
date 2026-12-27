@@ -6,6 +6,7 @@ from bpy.utils import register_class, unregister_class
 
 from ...f3d.f3d_material import combiner_uses
 from ...f3d.flipbook import drawTextureArray
+from .... import addon_updater_ops
 from ...panels import BK64_Panel
 from ...utility import prop_split
 from .bk64_constants import BK_COLLISION_FLAG_BITS, MAX_SORTS, SORT_SIDES
@@ -105,6 +106,8 @@ class BK64_SettingsPanel(BK64_Panel):
         self.layout.label(text=BK64_EXPORT_TARGETS[context.scene.hm64_bk64_file_format].label)
 
     def draw(self, context):
+        addon_updater_ops.check_for_update_background()
+        addon_updater_ops.update_notice_box_ui(self, context)
         col = self.layout.column()
         scene = context.scene
 

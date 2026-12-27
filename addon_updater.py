@@ -38,10 +38,6 @@ import threading
 import fnmatch
 from datetime import datetime, timedelta
 
-# Blender imports, used in limited cases.
-import bpy
-import addon_utils
-
 # -----------------------------------------------------------------------------
 # The main class
 # -----------------------------------------------------------------------------
@@ -61,21 +57,11 @@ class SingletonUpdater:
         self._repo = None
         self._website = None
         self._current_version = None
-        self._subfolder_path = None
         self._tags = list()
         self._tag_latest = None
-        self._tag_names = list()
-        self._latest_release = None
-        self._use_releases = False
-        self._include_branches = False
         self._include_merge_requests = False
         self._merge_requests = list()
-        self._include_branch_list = ['master']
-        self._include_branch_auto_check = False
-        self._branch_update_info = None
         self._manual_only = False
-        self._version_min_update = None
-        self._version_max_update = None
 
         # By default, backup current addon on update/target install.
         self._backup_current = True
@@ -84,10 +70,6 @@ class SingletonUpdater:
         # Set patterns the files to overwrite during an update.
         self._overwrite_patterns = ["*.py", "*.pyc"]
         self._remove_pre_update_patterns = list()
-
-        # By default, don't auto disable+re-enable the addon after an update,
-        # as this is less stable/often won't fully reload all modules anyways.
-        self._auto_reload_post_update = False
 
         # Settings for the frequency of automated background checks.
         self._check_interval_enabled = False
@@ -99,15 +81,12 @@ class SingletonUpdater:
         # runtime variables, initial conditions
         self._verbose = False
         self._use_print_traces = True
-        self._fake_install = False
         self._async_checking = False  # only true when async daemon started
         self._update_ready = None
         self._update_link = None
         self._update_version = None
         self._source_zip = None
         self._check_thread = None
-        self._select_link = None
-        self.skip_tag = None
 
         # Get data from the running blender module (addon).
         self._addon = __package__.lower()
@@ -118,19 +97,13 @@ class SingletonUpdater:
         self._json = dict()
         self._error = None
         self._error_msg = None
-        self._prefiltered_tag_count = 0
 
         # UI properties, not used within this module but still useful to have.
 
         # to verify a valid import, in place of placeholder import
         self.show_popups = True  # UI uses to show popups or not.
         self.invalid_updater = False
-
-        # pre-assign basic select-link function
-        def select_link_function(self, tag):
-            return tag["zipball_url"]
-
-        self._select_link = select_link_function
+        self._select_link = None
 
     def print_trace(self):
         """Print handled exception details when use_print_traces is set"""
@@ -155,29 +128,8 @@ class SingletonUpdater:
         self._addon = str(value)
 
     @property
-    def api_url(self):
-        return self._engine.api_url
-
-    @api_url.setter
-    def api_url(self, value):
-        if not self.check_is_url(value):
-            raise ValueError("Not a valid URL: " + value)
-        self._engine.api_url = value
-
-    @property
     def async_checking(self):
         return self._async_checking
-
-    @property
-    def auto_reload_post_update(self):
-        return self._auto_reload_post_update
-
-    @auto_reload_post_update.setter
-    def auto_reload_post_update(self, value):
-        try:
-            self._auto_reload_post_update = bool(value)
-        except:
-            raise ValueError("auto_reload_post_update must be a boolean value")
 
     @property
     def backup_current(self):
@@ -233,79 +185,12 @@ class SingletonUpdater:
         self._current_version = tuple(tuple_values)
 
     @property
-    def engine(self):
-        return self._engine.name
-
-    @engine.setter
-    def engine(self, value):
-        engine = value.lower()
-        if engine == "github":
-            self._engine = GithubEngine()
-        elif engine == "gitlab":
-            self._engine = GitlabEngine()
-        elif engine == "bitbucket":
-            self._engine = BitbucketEngine()
-        else:
-            raise ValueError("Invalid engine selection")
-
-    @property
     def error(self):
         return self._error
 
     @property
     def error_msg(self):
         return self._error_msg
-
-    @property
-    def fake_install(self):
-        return self._fake_install
-
-    @fake_install.setter
-    def fake_install(self, value):
-        if not isinstance(value, bool):
-            raise ValueError("fake_install must be a boolean value")
-        self._fake_install = bool(value)
-
-    # not currently used
-    @property
-    def include_branch_auto_check(self):
-        return self._include_branch_auto_check
-
-    @include_branch_auto_check.setter
-    def include_branch_auto_check(self, value):
-        try:
-            self._include_branch_auto_check = bool(value)
-        except:
-            raise ValueError("include_branch_autocheck must be a boolean")
-
-    @property
-    def include_branch_list(self):
-        return self._include_branch_list
-
-    @include_branch_list.setter
-    def include_branch_list(self, value):
-        try:
-            if value is None:
-                self._include_branch_list = ['master']
-            elif not isinstance(value, list) or len(value) == 0:
-                raise ValueError(
-                    "include_branch_list should be a list of valid branches")
-            else:
-                self._include_branch_list = value
-        except:
-            raise ValueError(
-                "include_branch_list should be a list of valid branches")
-
-    @property
-    def include_branches(self):
-        return self._include_branches
-
-    @include_branches.setter
-    def include_branches(self, value):
-        try:
-            self._include_branches = bool(value)
-        except:
-            raise ValueError("include_branches must be a boolean value")
 
     @property
     def include_merge_requests(self):
@@ -316,19 +201,13 @@ class SingletonUpdater:
         try:
             self._include_merge_requests = bool(value)
         except:
-            raise ValueError("include_branches must be a boolean value")
+            raise ValueError("include_merge_requests must be a boolean value")
 
     @property
     def json(self):
         if len(self._json) == 0:
             self.set_updater_json()
         return self._json
-
-    @property
-    def latest_release(self):
-        if self._latest_release is None:
-            return None
-        return self._latest_release
 
     @property
     def manual_only(self):
@@ -353,17 +232,6 @@ class SingletonUpdater:
             raise ValueError("overwrite_patterns needs to be in a list format")
         else:
             self._overwrite_patterns = value
-
-    @property
-    def private_token(self):
-        return self._engine.token
-
-    @private_token.setter
-    def private_token(self, value):
-        if value is None:
-            self._engine.token = None
-        else:
-            self._engine.token = str(value)
 
     @property
     def remove_pre_update_patterns(self):
@@ -421,14 +289,6 @@ class SingletonUpdater:
         self._updater_path = value
 
     @property
-    def subfolder_path(self):
-        return self._subfolder_path
-
-    @subfolder_path.setter
-    def subfolder_path(self, value):
-        self._subfolder_path = value
-
-    @property
     def merge_requests(self):
         if len(self._merge_requests) == 0:
             return {}
@@ -461,17 +321,6 @@ class SingletonUpdater:
     @property
     def update_version(self):
         return self._update_version
-
-    @property
-    def use_releases(self):
-        return self._use_releases
-
-    @use_releases.setter
-    def use_releases(self, value):
-        try:
-            self._use_releases = bool(value)
-        except:
-            raise ValueError("use_releases must be a boolean value")
 
     @property
     def user(self):
@@ -508,38 +357,6 @@ class SingletonUpdater:
             raise ValueError("use_print_traces must be a boolean value")
 
     @property
-    def version_max_update(self):
-        return self._version_max_update
-
-    @version_max_update.setter
-    def version_max_update(self, value):
-        if value is None:
-            self._version_max_update = None
-            return
-        if not isinstance(value, tuple):
-            raise ValueError("Version maximum must be a tuple")
-        for subvalue in value:
-            if type(subvalue) is not int:
-                raise ValueError("Version elements must be integers")
-        self._version_max_update = value
-
-    @property
-    def version_min_update(self):
-        return self._version_min_update
-
-    @version_min_update.setter
-    def version_min_update(self, value):
-        if value is None:
-            self._version_min_update = None
-            return
-        if not isinstance(value, tuple):
-            raise ValueError("Version minimum must be a tuple")
-        for subvalue in value:
-            if type(subvalue) != int:
-                raise ValueError("Version elements must be integers")
-        self._version_min_update = value
-
-    @property
     def website(self):
         return self._website
 
@@ -559,13 +376,6 @@ class SingletonUpdater:
         if "." not in url:
             return False
         return True
-
-    def _get_tag_names(self):
-        tag_names = list()
-        self.get_tags()
-        for tag in self._tags:
-            tag_names.append(tag["name"])
-        return tag_names
 
     def set_check_interval(self, enabled=False,
                            months=0, days=14, hours=0, minutes=0):
@@ -615,15 +425,6 @@ class SingletonUpdater:
     def form_mrs_url(self):
         return self._engine.form_mrs_url(self)
 
-    def form_branch_list_url(self):
-        return self._engine.form_branch_list_url(self)
-    
-    def form_mrs_url(self):
-        return self._engine.form_mrs_url(self)
-
-    def form_branch_url(self, branch):
-        return self._engine.form_branch_url(branch, self)
-    
     def form_mr_url(self, mr):
         return self._engine.form_mr_url(mr, self)
 
@@ -642,71 +443,18 @@ class SingletonUpdater:
         self.print_verbose("Getting tags from server")
 
         # get all tags, internet call
-        all_tags = self._engine.parse_tags(self.get_api(request), self)
-        if all_tags is not None:
-            self._prefiltered_tag_count = len(all_tags)
-        else:
-            self._prefiltered_tag_count = 0
-            all_tags = list()
+        self._tags = self._engine.parse_tags(self.get_api(request), self)
 
-        # pre-process to skip tags
-        if self.skip_tag is not None:
-            self._tags = [tg for tg in all_tags if not self.skip_tag(self, tg)]
-        else:
-            self._tags = all_tags
-
-        # get additional branches too, if needed, and place in front
-        # Does NO checking here whether branch is valid
-        if self._include_branches:
-            temp_branches = self._include_branch_list.copy()
-            temp_branches.reverse()
-            for branch in temp_branches:
-                request = self.form_branch_url(branch)
-                include = {
-                    "name": branch.title(),
-                    "zipball_url": request
-                }
-                self._tags = [include] + self._tags  # append to front
-
-        if self._tags is None:
-            # some error occurred
-            self._tag_latest = None
-            self._tags = list()
-
-        elif self._prefiltered_tag_count == 0 and not self._include_branches:
+        if len(self._tags) == 0:
             self._tag_latest = None
             if self._error is None:  # if not None, could have had no internet
                 self._error = "No releases found"
                 self._error_msg = "No releases or tags found in repository"
             self.print_verbose("No releases or tags found in repository")
-
-        elif self._prefiltered_tag_count == 0 and self._include_branches:
-            if not self._error:
-                self._tag_latest = self._tags[0]
-            branch = self._include_branch_list[0]
-            self.print_verbose("{} branch found, no releases: {}".format(
-                branch, self._tags[0]))
-
-        elif ((len(self._tags) - len(self._include_branch_list) == 0
-                and self._include_branches)
-                or (len(self._tags) == 0 and not self._include_branches)
-                and self._prefiltered_tag_count > 0):
-            self._tag_latest = None
-            self._error = "No releases available"
-            self._error_msg = "No versions found within compatible version range"
-            self.print_verbose(self._error_msg)
-
         else:
-            if not self._include_branches:
-                self._tag_latest = self._tags[0]
-                self.print_verbose(
-                    "Most recent tag found:" + str(self._tags[0]['name']))
-            else:
-                # Don't return branch if in list.
-                n = len(self._include_branch_list)
-                self._tag_latest = self._tags[n]  # guaranteed at least len()=n+1
-                self.print_verbose(
-                    "Most recent tag found:" + str(self._tags[n]['name']))
+            self._tag_latest = self._tags[0]
+            self.print_verbose(
+                "Most recent tag found:" + str(self._tags[0]['name']))
 
     def get_raw(self, url):
         """All API calls to base url."""
@@ -717,13 +465,6 @@ class SingletonUpdater:
             # Some blender packaged python versions don't have this, largely
             # useful for local network setups otherwise minimal impact.
             context = None
-
-        # Setup private request headers if appropriate.
-        if self._engine.token is not None:
-            if self._engine.name == "gitlab":
-                request.add_header('PRIVATE-TOKEN', self._engine.token)
-            else:
-                self.print_verbose("Tokens not setup for engine yet")
 
         # Always set user agent.
         request.add_header(
@@ -819,14 +560,6 @@ class SingletonUpdater:
         try:
             request = urllib.request.Request(url)
             context = ssl._create_unverified_context()
-
-            # Setup private token if appropriate.
-            if self._engine.token is not None:
-                if self._engine.name == "gitlab":
-                    request.add_header('PRIVATE-TOKEN', self._engine.token)
-                else:
-                    self.print_verbose(
-                        "Tokens not setup for selected engine yet")
 
             # Always set user agent
             request.add_header(
@@ -953,42 +686,35 @@ class SingletonUpdater:
 
         self.print_verbose(
             "Begin extracting source from zip:" + str(self._source_zip))
-        zfile = zipfile.ZipFile(self._source_zip, "r")
-
-        if not zfile:
-            self._error = "Install failed"
-            self._error_msg = "Resulting file is not a zip, cannot extract"
-            self.print_verbose(self._error_msg)
-            return -1
-
-        # Now extract directly from the first subfolder (not root)
-        # this avoids adding the first subfolder to the path length,
-        # which can be too long if the download has the SHA in the name.
-        zsep = '/'  # Not using os.sep, always the / value even on windows.
-        for name in zfile.namelist():
-            if zsep not in name:
-                continue
-            top_folder = name[:name.index(zsep) + 1]
-            if name == top_folder + zsep:
-                continue  # skip top level folder
-            sub_path = name[name.index(zsep) + 1:]
-            if name.endswith(zsep):
-                try:
-                    os.mkdir(os.path.join(outdir, sub_path))
-                    self.print_verbose(
-                        "Extract - mkdir: " + os.path.join(outdir, sub_path))
-                except OSError as exc:
-                    if exc.errno != errno.EEXIST:
-                        self._error = "Install failed"
-                        self._error_msg = "Could not create folder from zip"
-                        self.print_trace()
-                        return -1
-            else:
-                with open(os.path.join(outdir, sub_path), "wb") as outfile:
-                    data = zfile.read(name)
-                    outfile.write(data)
-                    self.print_verbose(
-                        "Extract - create: " + os.path.join(outdir, sub_path))
+        with zipfile.ZipFile(self._source_zip, "r") as zfile:
+            # Now extract directly from the first subfolder (not root)
+            # this avoids adding the first subfolder to the path length,
+            # which can be too long if the download has the SHA in the name.
+            zsep = '/'  # Not using os.sep, always the / value even on windows.
+            for name in zfile.namelist():
+                if zsep not in name:
+                    continue
+                top_folder = name[:name.index(zsep) + 1]
+                if name == top_folder + zsep:
+                    continue  # skip top level folder
+                sub_path = name[name.index(zsep) + 1:]
+                if name.endswith(zsep):
+                    try:
+                        os.mkdir(os.path.join(outdir, sub_path))
+                        self.print_verbose(
+                            "Extract - mkdir: " + os.path.join(outdir, sub_path))
+                    except OSError as exc:
+                        if exc.errno != errno.EEXIST:
+                            self._error = "Install failed"
+                            self._error_msg = "Could not create folder from zip"
+                            self.print_trace()
+                            return -1
+                else:
+                    with open(os.path.join(outdir, sub_path), "wb") as outfile:
+                        data = zfile.read(name)
+                        outfile.write(data)
+                        self.print_verbose(
+                            "Extract - create: " + os.path.join(outdir, sub_path))
 
         self.print_verbose("Extracted source")
 
@@ -999,18 +725,11 @@ class SingletonUpdater:
             print("Extracted path does not exist: ", unpath)
             return -1
 
-        if self._subfolder_path:
-            self._subfolder_path.replace('/', os.path.sep)
-            self._subfolder_path.replace('\\', os.path.sep)
-
-        # Either directly in root of zip/one subfolder, or use specified path.
+        # Either directly in root of zip or in its one subfolder.
         if not os.path.isfile(os.path.join(unpath, "__init__.py")):
             dirlist = os.listdir(unpath)
             if len(dirlist) > 0:
-                if self._subfolder_path == "" or self._subfolder_path is None:
-                    unpath = os.path.join(unpath, dirlist[0])
-                else:
-                    unpath = os.path.join(unpath, self._subfolder_path)
+                unpath = os.path.join(unpath, dirlist[0])
 
             # Smarter check for additional sub folders for a single folder
             # containing the __init__.py file.
@@ -1152,28 +871,7 @@ class SingletonUpdater:
             self.print_trace()
 
     def reload_addon(self):
-        # if post_update false, skip this function
-        # else, unload/reload addon & trigger popup
-        if not self._auto_reload_post_update:
-            print("Restart blender to reload addon and complete update")
-            return
-
-        self.print_verbose("Reloading addon...")
-        addon_utils.modules(refresh=True)
-        bpy.utils.refresh_script_paths()
-
-        # not allowed in restricted context, such as register module
-        # toggle to refresh
-        if "addon_disable" in dir(bpy.ops.wm):  # 2.7
-            bpy.ops.wm.addon_disable(module=self._addon_package)
-            bpy.ops.wm.addon_refresh()
-            bpy.ops.wm.addon_enable(module=self._addon_package)
-            print("2.7 reload complete")
-        else:  # 2.8
-            bpy.ops.preferences.addon_disable(module=self._addon_package)
-            bpy.ops.preferences.addon_refresh()
-            bpy.ops.preferences.addon_enable(module=self._addon_package)
-            print("2.8 reload complete")
+        print("Restart blender to reload addon and complete update")
 
     # -------------------------------------------------------------------------
     # Other non-api functions and setups
@@ -1222,10 +920,7 @@ class SingletonUpdater:
 
         if len(segments) == 0:
             self.print_verbose("No version strings found text: " + str(text))
-            if not self._include_branches:
-                return ()
-            else:
-                return (text)
+            return ()
         return tuple(segments)
 
     def check_for_update_async(self, callback=None):
@@ -1269,79 +964,6 @@ class SingletonUpdater:
             self._update_ready = None
             self.start_async_check_update(True, callback)
 
-    def _timestamp_to_version_tuple(self, timestamp):
-        if not timestamp:
-            dt = datetime.utcnow()
-        else:
-            ts = timestamp
-            if ts.endswith("Z"):
-                ts = ts[:-1] + "+00:00"
-            try:
-                dt = datetime.fromisoformat(ts)
-            except Exception:
-                try:
-                    dt = datetime.strptime(ts.split(".")[0], "%Y-%m-%dT%H:%M:%S")
-                except Exception:
-                    dt = datetime.utcnow()
-        return (dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second)
-
-    def check_branch_commits(self):
-        if not self._include_branch_auto_check or not self._include_branches:
-            return False
-        if not hasattr(self._engine, "form_branch_list_url"):
-            return False
-        branch_request = self.form_branch_list_url()
-        if not branch_request:
-            return False
-        branch_data = self.get_api(branch_request)
-        if not isinstance(branch_data, list):
-            return False
-        branch_map = {
-            entry["name"].lower(): entry
-            for entry in branch_data
-            if isinstance(entry, dict) and entry.get("name")
-        }
-        branch_commits = self._json.setdefault("branch_commits", {})
-        for branch in self._include_branch_list:
-            entry = branch_map.get(branch.lower())
-            if not entry:
-                continue
-            commit = entry.get("commit") or {}
-            if isinstance(commit, dict):
-                sha = commit.get("sha") or commit.get("id")
-            else:
-                sha = None
-            if not sha:
-                continue
-            stored_sha = branch_commits.get(branch)
-            if stored_sha is None:
-                branch_commits[branch] = sha
-                self._json["branch_commits"] = branch_commits
-                self.save_updater_json()
-                continue
-            if stored_sha == sha:
-                continue
-            commit_meta = commit.get("commit") if isinstance(commit, dict) else {}
-            timestamp = None
-            if isinstance(commit_meta, dict):
-                timestamp = (
-                    commit_meta.get("committer", {}).get("date")
-                    or commit_meta.get("author", {}).get("date")
-                )
-            try:
-                link = self.form_branch_url(branch)
-            except Exception:
-                link = None
-            self._update_version = self._timestamp_to_version_tuple(timestamp)
-            self._update_link = link
-            self._branch_update_info = (branch, sha)
-            self._update_ready = True
-            self.print_verbose(
-                f"Detected new commit on branch '{branch}': {sha}")
-            return True
-        self._branch_update_info = None
-        return False
-
     def check_for_update(self, now=False):
         """Check for update not in a syncrhonous manner.
 
@@ -1377,19 +999,6 @@ class SingletonUpdater:
                 "Aborting check for updated, check interval not reached")
             return (False, None, None)
 
-        # check if using tags or releases
-        # note that if called the first time, this will pull tags from online
-        if self._fake_install:
-            self.print_verbose(
-                "fake_install = True, setting fake version as ready")
-            self._update_ready = True
-            self._update_version = "(999,999,999)"
-            self._update_link = "http://127.0.0.1"
-
-            return (self._update_ready,
-                    self._update_version,
-                    self._update_link)
-
         # Primary internet call, sets self._tags, self._merge_requests and self._tag_latest.
         self.get_tags()
         self.get_mrs()
@@ -1397,10 +1006,7 @@ class SingletonUpdater:
         self._json["last_check"] = str(datetime.now())
         self.save_updater_json()
 
-        if self.check_branch_commits():
-            return (True, self._update_version, self._update_link)
-
-        # Can be () or ('master') in addition to branches, and version tag.
+        # () when the latest release has no version in its name
         new_version = self.version_tuple_from_text(self.tag_latest)
 
         if len(self._tags) == 0:
@@ -1409,48 +1015,19 @@ class SingletonUpdater:
             self._update_link = None
             return (False, None, None)
 
-        if not self._include_branches:
-            link = self.select_link(self, self._tags[0])
-        else:
-            n = len(self._include_branch_list)
-            if len(self._tags) == n:
-                # effectively means no tags found on repo
-                # so provide the first one as default
-                link = self.select_link(self, self._tags[0])
-            else:
-                link = self.select_link(self, self._tags[n])
+        link = self.select_link(self, self._tags[0])
 
         if new_version == ():
             self._update_ready = False
             self._update_version = None
             self._update_link = None
             return (False, None, None)
-        elif str(new_version).lower() in self._include_branch_list:
-            # Handle situation where master/whichever branch is included
-            # however, this code effectively is not triggered now
-            # as new_version will only be tag names, not branch names.
-            if not self._include_branch_auto_check:
-                # Don't offer update as ready, but set the link for the
-                # default branch for installing.
-                self._update_ready = False
-                self._update_version = new_version
-                self._update_link = link
-                self.save_updater_json()
-                return (True, new_version, link)
-            else:
-                # Bypass releases and look at timestamp of last update from a
-                # branch compared to now, see if commit values match or not.
-                raise ValueError("include_branch_autocheck: NOT YET DEVELOPED")
-
-        else:
-            # Situation where branches not included.
-            if new_version > self._current_version:
-
-                self._update_ready = True
-                self._update_version = new_version
-                self._update_link = link
-                self.save_updater_json()
-                return (True, new_version, link)
+        elif new_version > self._current_version:
+            self._update_ready = True
+            self._update_version = new_version
+            self._update_link = link
+            self.save_updater_json()
+            return (True, new_version, link)
 
         # If no update, set ready to False from None to show it was checked.
         self._update_ready = False
@@ -1469,12 +1046,6 @@ class SingletonUpdater:
             new_version = self.version_tuple_from_text(self.tag_latest)
             self._update_version = new_version
             self._update_link = self.select_link(self, tg)
-        elif self._include_branches and name in self._include_branch_list:
-            # scenario if reverting to a specific branch name instead of tag
-            tg = name
-            link = self.form_branch_url(tg)
-            self._update_version = name  # this will break things
-            self._update_link = link
         if not tg:
             raise ValueError("Version tag not found: " + name)
         
@@ -1517,20 +1088,7 @@ class SingletonUpdater:
 
         self.print_verbose("Running update")
 
-        if self._fake_install:
-            # Change to True, to trigger the reload/"update installed" handler.
-            self.print_verbose("fake_install=True")
-            self.print_verbose(
-                "Just reloading and running any handler triggers")
-            self._json["just_updated"] = True
-            self.save_updater_json()
-            if self._backup_current is True:
-                self.create_backup()
-            self.reload_addon()
-            self._update_ready = False
-            res = True  # fake "success" zip download flag
-
-        elif not force:
+        if not force:
             if not self._update_ready:
                 self.print_verbose("Update stopped, new version not ready")
                 if callback:
@@ -1579,14 +1137,6 @@ class SingletonUpdater:
             if res < 0:
                 return res
             # would need to compare against other versions held in tags
-
-        if not self._fake_install and self._branch_update_info:
-            branch_commits = self._json.setdefault("branch_commits", {})
-            branch_name, commit_sha = self._branch_update_info
-            branch_commits[branch_name] = commit_sha
-            self._json["branch_commits"] = branch_commits
-            self.save_updater_json()
-            self._branch_update_info = None
 
         # run the front-end's callback if provided
         if callback:
@@ -1651,8 +1201,6 @@ class SingletonUpdater:
             with open(jpath) as data_file:
                 self._json = json.load(data_file)
                 self.print_verbose("Read in JSON settings from file")
-            if "branch_commits" not in self._json:
-                self._json["branch_commits"] = {}
         else:
             self._json = {
                 "last_check": "",
@@ -1661,8 +1209,7 @@ class SingletonUpdater:
                 "ignore": False,
                 "just_restored": False,
                 "just_updated": False,
-                "version_text": dict(),
-                "branch_commits": {}
+                "version_text": dict()
             }
             self.save_updater_json()
 
@@ -1776,76 +1323,22 @@ class SingletonUpdater:
 # -----------------------------------------------------------------------------
 
 
-class BitbucketEngine:
-    """Integration to Bitbucket API for git-formatted repositories"""
-
-    def __init__(self):
-        self.api_url = 'https://api.bitbucket.org'
-        self.token = None
-        self.name = "bitbucket"
-
-    def form_repo_url(self, updater):
-        return "{}/2.0/repositories/{}/{}".format(
-            self.api_url, updater.user, updater.repo)
-
-    def form_tags_url(self, updater):
-        return self.form_repo_url(updater) + "/refs/tags?sort=-name"
-    
-    def form_mrs_url(self, updater):
-        raise NotImplementedError
-
-    def form_branch_url(self, branch, updater):
-        return self.get_zip_url(branch, updater)
-    
-    def form_mr_url(self, mr, updater):
-        raise NotImplementedError
-
-    def get_zip_url(self, name, updater):
-        return "https://bitbucket.org/{user}/{repo}/get/{name}.zip".format(
-            user=updater.user,
-            repo=updater.repo,
-            name=name)
-
-    def parse_tags(self, response, updater):
-        if response is None:
-            return list()
-        return [
-            {
-                "name": tag["name"],
-                "zipball_url": self.get_zip_url(tag["name"], updater)
-            } for tag in response["values"]]
-    
-    def parse_mrs(self, response, updater):
-        raise NotImplementedError
-
-
 class GithubEngine:
     """Integration to Github API"""
 
     def __init__(self):
         self.api_url = 'https://api.github.com'
-        self.token = None
-        self.name = "github"
 
     def form_repo_url(self, updater):
         return "{}/repos/{}/{}".format(
             self.api_url, updater.user, updater.repo)
 
     def form_tags_url(self, updater):
-        if updater.use_releases:
-            return "{}/releases".format(self.form_repo_url(updater))
-        else:
-            return "{}/tags".format(self.form_repo_url(updater))
-        
+        return "{}/releases".format(self.form_repo_url(updater))
+
     def form_mrs_url(self, updater):
         return "{}/pulls".format(self.form_repo_url(updater))
 
-    def form_branch_list_url(self, updater):
-        return "{}/branches".format(self.form_repo_url(updater))
-
-    def form_branch_url(self, branch, updater):
-        return "{}/zipball/{}".format(self.form_repo_url(updater), branch)
-    
     def form_mr_url(self, mr, updater):
         head = mr["head"]
         branch_name = head["ref"]
@@ -1861,58 +1354,6 @@ class GithubEngine:
         if response is None:
             return list()
         return response
-
-
-class GitlabEngine:
-    """Integration to GitLab API"""
-
-    def __init__(self):
-        self.api_url = 'https://gitlab.com'
-        self.token = None
-        self.name = "gitlab"
-
-    def form_repo_url(self, updater):
-        return "{}/api/v4/projects/{}".format(self.api_url, updater.repo)
-
-    def form_tags_url(self, updater):
-        return "{}/repository/tags".format(self.form_repo_url(updater))
-    
-    def form_mrs_url(self, updater):
-        raise NotImplementedError
-
-    def form_branch_list_url(self, updater):
-        # does not validate branch name.
-        return "{}/repository/branches".format(
-            self.form_repo_url(updater))
-
-    def form_branch_url(self, branch, updater):
-        # Could clash with tag names and if it does, it will download TAG zip
-        # instead of branch zip to get direct path, would need.
-        return "{}/repository/archive.zip?sha={}".format(
-            self.form_repo_url(updater), branch)
-        
-    def form_mr_url(self, mr, updater):
-        raise NotImplementedError
-
-    def get_zip_url(self, sha, updater):
-        return "{base}/repository/archive.zip?sha={sha}".format(
-            base=self.form_repo_url(updater),
-            sha=sha)
-
-    # def get_commit_zip(self, id, updater):
-    # 	return self.form_repo_url(updater)+"/repository/archive.zip?sha:"+id
-
-    def parse_tags(self, response, updater):
-        if response is None:
-            return list()
-        return [
-            {
-                "name": tag["name"],
-                "zipball_url": self.get_zip_url(tag["commit"]["id"], updater)
-            } for tag in response]
-    
-    def parse_mrs(self, response, updater):
-        raise NotImplementedError
 
 
 # -----------------------------------------------------------------------------

@@ -3,5 +3,7 @@ __pycache__/
 *.blend1
 /.venv
 fast64_updater/
+fast64_bk64_updater/
+build_number.py
 .python-version
 .idea

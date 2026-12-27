@@ -1,3 +1,4 @@
+import addon_utils
 import bpy
 
 from bpy.utils import register_class, unregister_class
@@ -70,11 +71,11 @@ from .fast64_internal.gltf_extension import (
 
 # info about add on
 bl_info = {
-    "name": "Fast64 (HM64)",
+    "name": "Fast64 (BK64)",
     "version": (2, 5, 4),
-    "author": "kurethedead (Fast64), Jameriquiah (HM64)",
+    "author": "kurethedead (Fast64), Jameriquiah (HM64), Jeod (JI)",
     "location": "3DView",
-    "description": "Plugin for exporting F3D display lists and other game data related to Nintendo 64 games to Harbour Masters 64 PC Ports.",
+    "description": "Imports and exports Banjo-Kazooie models and animations, for Lighthouse and the decomp.",
     "category": "Import-Export",
     "blender": (3, 2, 0),
 }
@@ -184,6 +185,7 @@ class Fast64_GlobalToolsPanel(bpy.types.Panel):
         col.operator(ArmatureApplyWithMeshOperator.bl_idname)
         # col.operator(CreateMetarig.bl_idname)
         ui_oplargetexture(col, context)
+        addon_updater_ops.check_for_update_background()
         addon_updater_ops.update_notice_box_ui(self, context)
 
 
@@ -451,6 +453,15 @@ def gameEditorUpdate(scene: bpy.types.Scene, _context):
     set_game_defaults(scene)
 
 
+def other_fast64():
+    """The name of another enabled Fast64, or None"""
+    for module in addon_utils.modules(refresh=False):
+        name = addon_utils.module_bl_info(module)["name"]
+        if module.__name__ != __package__ and name.startswith("Fast64") and addon_utils.check(module.__name__)[1]:
+            return name
+    return None
+
+
 # called on add-on enabling
 # register operators and panels here
 # append menu layout drawing function to an existing window
@@ -467,10 +478,17 @@ def register():
         unsupported_exc = Exception("\n\n" + msg)
         raise unsupported_exc
 
+    # every fork registers the same properties and classes
+    other = other_fast64()
+    if other is not None:
+        msg = f"{other} is enabled, and only one Fast64 can be on at a time. Disable it, then enable {bl_info['name']}."
+        print(msg)
+        raise Exception("\n\n" + msg)
+
     # Register addon updater first,
     # this way if a broken version fails to register the user can still pick another version.
     register_class(ExampleAddonPreferences)
-    addon_updater_ops.register(bl_info)
+    addon_updater_ops.register()
 
     register_class(Matrix4x4Property)
     initOOTActorProperties()

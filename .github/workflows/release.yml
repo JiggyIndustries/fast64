@@ -1,0 +1,48 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency: release
+
+jobs:
+  release:
+    if: github.repository == 'JiggyIndustries/fast64'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Build fast64_bk64.zip
+        run: |
+          mkdir dist
+          git archive --format=tar --prefix=fast64_bk64/ HEAD | tar -x -C dist
+          rm -rf dist/fast64_bk64/.github dist/fast64_bk64/.gitignore dist/fast64_bk64/pyproject.toml
+          # the updater compares this against the release name
+          echo "BUILD_NUMBER = ${{ github.run_number }}" > dist/fast64_bk64/build_number.py
+          (cd dist && zip -qr fast64_bk64.zip fast64_bk64)
+
+      - name: Publish build-${{ github.run_number }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: build-${{ github.run_number }}
+        run: |
+          previous=$(gh release list --limit 100 --json tagName --jq '.[].tagName' | grep '^build-' | grep -vx "$TAG" | head -n1 || true)
+          if [ -n "$previous" ] && git rev-parse -q --verify "refs/tags/$previous" > /dev/null; then
+            git log --format='- %s' "$previous..HEAD" > notes.md
+          else
+            git log -1 --format='- %s' > notes.md
+          fi
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/fast64_bk64.zip --clobber
+          else
+            gh release create "$TAG" dist/fast64_bk64.zip --title "$TAG" --notes-file notes.md --target "$GITHUB_SHA" --latest
+          fi
+          gh release list --limit 100 --json tagName --jq '.[].tagName' | grep '^build-' | grep -vx "$TAG" | while read -r old; do
+            gh release delete "$old" --yes --cleanup-tag
+          done
