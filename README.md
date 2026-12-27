@@ -7,13 +7,9 @@ This requires Blender 3.2 - 5.1.2. Blender 4.0+ is recommended.
 
 Forked from [kurethedead/fast64 on BitBucket](https://bitbucket.org/kurethedead/fast64/src).
 
-![alt-text](/images/mario_running.gif)
-
-This is a Blender plugin that allows one to export F3D display lists. It also has the ability to export assets for Super Mario 64 and Ocarina of Time decompilation projects. It supports custom color combiners / geometry modes / etc. It is also possible to use exported C code in homebrew applications.
+This is a Blender plugin that imports and exports Banjo-Kazooie models and animations, for Lighthouse and the decomp. It supports custom color combiners / geometry modes / etc.
 
 Make sure to save often, as this plugin is prone to crashing when creating materials / undoing material creation. [This is a Blender issue](https://developer.blender.org/T70574).
-
-### Example models can be found [here](https://github.com/Fast-64/fast64-models)
 
 Fast64 (BK64) installs updates from this repo's releases. Check for one under its entry in Edit -> Preferences -> Add-Ons.
 
@@ -23,11 +19,8 @@ Thanks to anonymous_moose, Cheezepin, Rovert, and especially InTheBeef for testi
 ### Discord Server
 We have a Discord server for support as well as development [here](https://discord.gg/ny7PDcN2x8).
 
-### Links to Docs / Guides for Each Game
-1. [ Super Mario 64 ](/fast64_internal/sm64/README.md)
-2. [ Ocarina Of Time ](/fast64_internal/z64/README.md)
-3. [ Mario Kart 64 ](/fast64_internal/mk64/README.md)
-4. [ Banjo-Kazooie ](/fast64_internal/hm64/bk64/README.md)
+### Banjo-Kazooie
+See the [BK64 README](/fast64_internal/hm64/bk64/README.md) for the importer, the exporters and the rest of the BK64 tools.
 
 ### Installation
 Download [`fast64_bk64.zip`](https://github.com/JiggyIndustries/fast64/releases/latest/download/fast64_bk64.zip) from the latest release. In Blender, go to Edit -> Preferences -> Add-Ons and click the "Install" button to install the plugin from the zip file. Find Fast64 (BK64) in the addon list and enable it. It installs into a separate folder, so HM's Fast64 can stay installed beside it, but only one can be enabled at a time. If it does not show up, go to Edit -> Preferences -> Save&Load and make sure 'Auto Run Python Scripts' is enabled.
@@ -45,13 +38,10 @@ To use vertex colors, select a vertex colored texture preset and add two vertex 
 ### Large Texture Mode
 In F3D material properties, you can enable "Large Texture Mode". This will let you use textures up to 1024x1024 as long as each triangle in the mesh has UVs that can fit within a single tile load. Fast64 will categorize triangles into shared tile loads and load the portion of the texture when necessary.
 
-### Decomp vs Homebrew Compatibility
-There may occur cases where code is formatted differently based on the code use case. In the tools panel under the Fast64 File Settings subheader, you can toggle homebrew compatibility.
-
 ### glTF 2.0 Support
 Fast64 supports several extensions for glTF 2.0 that can be exported and imported via the glTF 2.0 io addon integrated in blender via hooks. It also implements hacks for broken versions of the addon.
 
-Currently only basic n64 material properties and F3D properties are supported, but extensions for game modes like SM64 and OOT can be added in the future.
+Currently only basic n64 material properties and F3D properties are supported.
 See the [glTF README](/fast64_internal/f3d/glTF/README.md) for details and schemas.
 
 ### Converting To F3D v5 Materials

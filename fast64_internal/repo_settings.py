@@ -16,8 +16,6 @@ from .utility import (
     as_posix,
 )
 from .operators import OperatorBase
-from .f3d.f3d_material import draw_rdp_world_defaults
-from .sm64.settings.repo_settings import load_sm64_repo_settings, save_sm64_repo_settings
 
 from typing import TYPE_CHECKING
 
@@ -35,10 +33,9 @@ class SaveRepoSettings(OperatorBase):
     icon = "FILE_TICK"
 
     path: StringProperty(name="Settings File Path", subtype="FILE_PATH")
-    game: StringProperty(name="Game", default="")
 
     def execute_operator(self, context: Context):
-        save_repo_settings(context.scene, self.path, self.game)
+        save_repo_settings(context.scene, self.path)
         self.report({"INFO"}, f"Saved repo settings to {self.path}")
 
 
@@ -50,14 +47,13 @@ class LoadRepoSettings(OperatorBase):
     icon = "IMPORT"
 
     path: StringProperty(name="Settings File Path", subtype="FILE_PATH")
-    game: StringProperty(name="Game", default="")
 
     def execute_operator(self, context: Context):
-        load_repo_settings(context.scene, self.path, self.game)
+        load_repo_settings(context.scene, self.path)
         self.report({"INFO"}, f"Loaded repo settings from {self.path}")
 
 
-def load_repo_settings(scene: Scene, path: os.PathLike, skip_if_no_auto_load=False, game: str = ""):
+def load_repo_settings(scene: Scene, path: os.PathLike, skip_if_no_auto_load=False):
     filepath_checks(
         abspath(path),
         "Repo settings file path is empty.",
@@ -91,12 +87,10 @@ def load_repo_settings(scene: Scene, path: os.PathLike, skip_if_no_auto_load=Fal
     rdp_defaults: RDPSettings = scene.world.rdp_defaults
     rdp_defaults.from_dict(data.get("rdpDefaults", {}))
 
-    if "sm64" in data:
-        load_sm64_repo_settings(scene, data["sm64"])
     scene.fast64.settings.glTF.from_dict(data.get("glTF", {}))
 
 
-def save_repo_settings(scene: Scene, path: os.PathLike, game: str = ""):
+def save_repo_settings(scene: Scene, path: os.PathLike):
     fast64_settings = scene.fast64.settings
     data = {}
 
@@ -111,34 +105,28 @@ def save_repo_settings(scene: Scene, path: os.PathLike, game: str = ""):
     rdp_defaults: RDPSettings = scene.world.rdp_defaults
     data["rdpDefaults"] = rdp_defaults.to_dict()
 
-    if game == "SM64":
-        data["sm64"] = save_sm64_repo_settings(scene)
     data["glTF"] = scene.fast64.settings.glTF.to_dict()
 
     with open(abspath(path), "w", encoding="utf-8") as json_file:
         json.dump(data, json_file, indent="\t")
 
 
-def draw_repo_settings(
-    layout: UILayout, context: Context, game: str = "", path: os.PathLike | None = None, draw_tab=True
-):
+def draw_repo_settings(layout: UILayout, context: Context):
     col = layout.column()
     scene = context.scene
     fast64_settings = scene.fast64.settings
-    if draw_tab:
-        if not draw_and_check_tab(col, fast64_settings, "repo_settings_tab", icon="PROPERTIES"):
-            return
+    if not draw_and_check_tab(col, fast64_settings, "repo_settings_tab", icon="PROPERTIES"):
+        return
     multilineLabel(
         col,
         text="IMPORTANT: You may edit your json file\ndirectly to take off properties you don´t want\nto set on load.",
         icon="INFO",
     )
-    if path is None:
-        prop_split(col, fast64_settings, "repo_settings_path", "Repo Settings Path")
-        path = abspath(fast64_settings.repo_settings_path)
+    prop_split(col, fast64_settings, "repo_settings_path", "Repo Settings Path")
+    path = abspath(fast64_settings.repo_settings_path)
     if filepath_ui_warnings(col, path):
-        LoadRepoSettings.draw_props(col, path=as_posix(path), game=game)
-    SaveRepoSettings.draw_props(col, path=as_posix(path), game=game)
+        LoadRepoSettings.draw_props(col, path=as_posix(path))
+    SaveRepoSettings.draw_props(col, path=as_posix(path))
 
     col.prop(fast64_settings, "auto_repo_load_settings")
 

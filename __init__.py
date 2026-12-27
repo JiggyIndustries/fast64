@@ -6,7 +6,6 @@ from bpy.path import abspath
 
 from . import addon_updater_ops
 
-from .fast64_internal.game_data import game_data
 from .fast64_internal.utility import prop_split, multilineLabel, set_prop_if_in_data, Matrix4x4Property
 
 from .fast64_internal.repo_settings import (
@@ -16,23 +15,9 @@ from .fast64_internal.repo_settings import (
     repo_settings_operators_unregister,
 )
 
-from .fast64_internal.sm64 import sm64_register, sm64_unregister, SM64_ActionProperty
-from .fast64_internal.sm64.sm64_constants import sm64_world_defaults
-from .fast64_internal.sm64.settings.properties import SM64_Properties
-from .fast64_internal.sm64.sm64_geolayout_bone import SM64_BoneProperties
-from .fast64_internal.sm64.sm64_objects import SM64_ObjectProperties
-
-from .fast64_internal.z64 import OOT_Properties, oot_register, oot_unregister
-from .fast64_internal.z64.constants import oot_world_defaults
-from .fast64_internal.z64.props_panel_main import OOT_ObjectProperties
-from .fast64_internal.z64.actor.properties import initOOTActorProperties
 from .fast64_internal.utility_anim import utility_anim_register, utility_anim_unregister, ArmatureApplyWithMeshOperator
-
-from .fast64_internal.mk64 import MK64_Properties, mk64_register, mk64_unregister
-from .fast64_internal.mk64.mk64_constants import mk64_world_defaults
 from .fast64_internal.hm64.bk64.bk64_constants import bk64_world_defaults
 
-from .fast64_internal.f3d.f3d_gbi import get_F3D_GBI
 from .fast64_internal.f3d.f3d_material import (
     F3D_MAT_CUR_VERSION,
     mat_register,
@@ -45,7 +30,6 @@ from .fast64_internal.f3d.flipbook import flipbook_register, flipbook_unregister
 from .fast64_internal.f3d.op_largetexture import op_largetexture_register, op_largetexture_unregister, ui_oplargetexture
 
 from .fast64_internal.f3d_material_converter import (
-    MatUpdateConvert,
     upgrade_f3d_version_all_meshes,
     bsdf_conv_register,
     bsdf_conv_unregister,
@@ -80,14 +64,7 @@ bl_info = {
     "blender": (3, 2, 0),
 }
 
-gameEditorEnum = (
-    ("SM64", "SM64", "Super Mario 64", 0),
-    ("OOT", "OOT", "Ocarina Of Time", 1),
-    # ("MM", "MM", "Majora's Mask", 4),
-    ("MK64", "MK64", "Mario Kart 64", 3),
-    ("BK64", "BK64", "Banjo-Kazooie", 5),
-    ("Homebrew", "Homebrew", "Homebrew", 2),
-)
+gameEditorEnum = (("BK64", "BK64", "Banjo-Kazooie", 5),)
 
 
 class F3D_GlobalSettingsPanel(bpy.types.Panel):
@@ -114,7 +91,6 @@ class F3D_GlobalSettingsPanel(bpy.types.Panel):
 
         col.label(text="Saved to Repo Settings file", icon="PROPERTIES")
         prop_split(col, scene, "f3d_type", "Microcode")
-        gbi = get_F3D_GBI()
 
         if scene.f3d_type in {"F3DEX3", "T3D"}:
             prop_split(col, scene, "packed_normals_algorithm", "Packed normals alg")
@@ -272,38 +248,8 @@ class Fast64_Properties(bpy.types.PropertyGroup):
     All new properties should be children of one of these three property groups.
     """
 
-    sm64: bpy.props.PointerProperty(type=SM64_Properties, name="SM64 Properties")
-    oot: bpy.props.PointerProperty(type=OOT_Properties, name="OOT Properties")
-    mk64: bpy.props.PointerProperty(type=MK64_Properties, name="MK64 Properties")
     settings: bpy.props.PointerProperty(type=Fast64Settings_Properties, name="Fast64 Settings")
     renderSettings: bpy.props.PointerProperty(type=Fast64RenderSettings_Properties, name="Fast64 Render Settings")
-
-
-class Fast64_ActionProperties(bpy.types.PropertyGroup):
-    """
-    Properties in Action.fast64.
-    """
-
-    sm64: bpy.props.PointerProperty(type=SM64_ActionProperty, name="SM64 Properties")
-
-
-class Fast64_BoneProperties(bpy.types.PropertyGroup):
-    """
-    Properties in bone.fast64 (bpy.types.Bone)
-    All new bone properties should be children of this property group.
-    """
-
-    sm64: bpy.props.PointerProperty(type=SM64_BoneProperties, name="SM64 Properties")
-
-
-class Fast64_ObjectProperties(bpy.types.PropertyGroup):
-    """
-    Properties in object.fast64 (bpy.types.Object)
-    All new object properties should be children of this property group.
-    """
-
-    sm64: bpy.props.PointerProperty(type=SM64_ObjectProperties, name="SM64 Object Properties")
-    oot: bpy.props.PointerProperty(type=OOT_ObjectProperties, name="Z64 Object Properties")  # TODO: rename oot to z64
 
 
 class UpgradeF3DMaterialsDialog(bpy.types.Operator):
@@ -356,9 +302,6 @@ classes = (
     Fast64RenderSettings_Properties,
     ManualUpdatePreviewOperator,
     Fast64_Properties,
-    Fast64_ActionProperties,
-    Fast64_BoneProperties,
-    Fast64_ObjectProperties,
     F3D_GlobalSettingsPanel,
     Fast64_GlobalSettingsPanel,
     Fast64_GlobalToolsPanel,
@@ -368,20 +311,11 @@ classes = (
 
 def upgrade_changed_props():
     """Set scene properties after a scene loads, used for migrating old properties"""
-    SM64_Properties.upgrade_changed_props()
-    OOT_Properties.upgrade_changed_props()
-    MK64_Properties.upgrade_changed_props()
-    SM64_ObjectProperties.upgrade_changed_props()
-    SM64_BoneProperties.upgrade_changed_props()
-    OOT_ObjectProperties.upgrade_changed_props()
     for scene in bpy.data.scenes:
         settings: Fast64Settings_Properties = scene.fast64.settings
         if settings.internal_game_update_ver != 1:
             set_game_defaults(scene, False)
             settings.internal_game_update_ver = 1
-        if scene.get("decomp_compatible", False):
-            scene.gameEditorMode = "Homebrew"
-            del scene["decomp_compatible"]
 
         settings = scene.fast64.renderSettings
         light0Color = settings.pop("lightColor", None)
@@ -408,8 +342,6 @@ def after_load(_a, _b):
 
 
 def after_load_impl():
-    game_data.update(bpy.context.scene.gameEditorMode)
-
     settings = bpy.context.scene.fast64.settings
     if any(mat.is_f3d for mat in bpy.data.materials):
         check_or_ask_color_management(bpy.context)
@@ -429,17 +361,8 @@ def after_load_impl():
 
 def set_game_defaults(scene: bpy.types.Scene, set_ucode=True):
     match scene.gameEditorMode:
-        case "SM64":
-            f3d_type, world_defaults = "F3D", sm64_world_defaults
-        case "OOT" | "MM":
-            f3d_type, world_defaults = "F3DEX2/LX2", oot_world_defaults
-        case "MK64":
-            f3d_type, world_defaults = "F3DEX/LX", mk64_world_defaults
         case "BK64":
             f3d_type, world_defaults = "F3DEX/LX", bk64_world_defaults
-        case "Homebrew":
-            # This will set some pretty bad defaults, but trust the user
-            f3d_type, world_defaults = "F3D", {}
         case _:
             f3d_type, world_defaults = "F3D", None
     if set_ucode:
@@ -449,7 +372,6 @@ def set_game_defaults(scene: bpy.types.Scene, set_ucode=True):
 
 
 def gameEditorUpdate(scene: bpy.types.Scene, _context):
-    game_data.update(scene.gameEditorMode)
     set_game_defaults(scene)
 
 
@@ -491,13 +413,9 @@ def register():
     addon_updater_ops.register()
 
     register_class(Matrix4x4Property)
-    initOOTActorProperties()
     utility_anim_register()
     mat_register()
     bsdf_conv_register()
-    sm64_register(True)
-    oot_register(True)
-    mk64_register(True)
 
     gltf_extension_register()
 
@@ -517,7 +435,7 @@ def register():
     bpy.types.Scene.ignoreTextureRestrictions = bpy.props.BoolProperty(name="Ignore Texture Restrictions", default=True)
     bpy.types.Scene.fullTraceback = bpy.props.BoolProperty(name="Show Full Error Traceback", default=False)
     bpy.types.Scene.gameEditorMode = bpy.props.EnumProperty(
-        name="Game", default="OOT", items=gameEditorEnum, update=gameEditorUpdate
+        name="Game", default="BK64", items=gameEditorEnum, update=gameEditorUpdate
     )
     bpy.types.Scene.saveTextures = bpy.props.BoolProperty(name="Save Textures As PNGs (May Break CI Textures)")
     bpy.types.Scene.exportHiddenGeometry = bpy.props.BoolProperty(name="Export Hidden Geometry", default=True)
@@ -531,9 +449,6 @@ def register():
     )
 
     bpy.types.Scene.fast64 = bpy.props.PointerProperty(type=Fast64_Properties, name="Fast64 Properties")
-    bpy.types.Bone.fast64 = bpy.props.PointerProperty(type=Fast64_BoneProperties, name="Fast64 Bone Properties")
-    bpy.types.Object.fast64 = bpy.props.PointerProperty(type=Fast64_ObjectProperties, name="Fast64 Object Properties")
-    bpy.types.Action.fast64 = bpy.props.PointerProperty(type=Fast64_ActionProperties, name="Fast64 Action Properties")
     bpy.app.handlers.load_post.append(after_load)
     from .fast64_internal.hm64 import hm64_register
 
@@ -550,9 +465,6 @@ def unregister():
     flipbook_unregister()
     f3d_writer_unregister()
     f3d_parser_unregister()
-    sm64_unregister(True)
-    oot_unregister(True)
-    mk64_unregister(True)
     mat_unregister()
     gltf_extension_unregister()
     bsdf_conv_unregister()
@@ -567,9 +479,6 @@ def unregister():
     del bpy.types.Scene.blenderF3DScale
 
     del bpy.types.Scene.fast64
-    del bpy.types.Bone.fast64
-    del bpy.types.Object.fast64
-    del bpy.types.Action.fast64
 
     repo_settings_operators_unregister()
 

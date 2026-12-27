@@ -2013,6 +2013,8 @@ def f3d_writer_register():
     bpy.types.Scene.matWriteMethod = bpy.props.EnumProperty(items=enumMatWriteMethod)
     bpy.types.Scene.DLExportPath = bpy.props.StringProperty(name="Directory", subtype="FILE_PATH")
     bpy.types.Scene.DLTexDir = bpy.props.StringProperty(name="Include Path", default="levels/bob")
+    # Used during object duplication on export
+    bpy.types.Object.original_name = bpy.props.StringProperty()
 
 
 def f3d_writer_unregister():
@@ -2022,3 +2024,4 @@ def f3d_writer_unregister():
     del bpy.types.Scene.DLTexDir
     del bpy.types.Scene.DLExportPath
     del bpy.types.Scene.matWriteMethod
+    del bpy.types.Object.original_name
