@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import textwrap
-
+import blf
+import bpy
 from bpy.utils import register_class, unregister_class
 
 from ...f3d.f3d_material import combiner_uses
@@ -40,9 +40,10 @@ from .bk64_operators import (
     export_warnings,
     resolve_root,
 )
+from .bk64_properties import BK64_EXPORT_TARGETS, export_file, names_wrong_target
 
 
-def _draw_export_warnings(col, panel: str):
+def _draw_export_warnings(col, context, panel: str):
     warnings = export_warnings[panel]
     if not warnings:
         return
@@ -51,26 +52,88 @@ def _draw_export_warnings(col, panel: str):
     row.label(text="Last export warned:", icon="ERROR")
     row.operator(BK64_ClearExportWarnings.bl_idname).panel = panel
     for warning in warnings:
-        # a label doesn't wrap
-        lines = [line for part in warning.split("\n") for line in textwrap.wrap(part, 60)]
-        for index, line in enumerate(lines):
-            box.label(text=("- " if index == 0 else "  ") + line)
+        for index, part in enumerate(warning.split("\n")):
+            _draw_wrapped(box, context, part, "DOT" if index == 0 else "BLANK1")
 
 
-class BK64_ExportModelPanel(BK64_Panel):
-    bl_idname = "BK64_PT_export_model"
-    bl_label = "Model Exporter"
+def _draw_wrapped(layout, context, text: str, icon: str = "NONE"):
+    ui_scale = context.preferences.system.ui_scale
+    size = context.preferences.ui_styles[0].widget.points * ui_scale
+    if bpy.app.version >= (4, 0, 0):
+        blf.size(0, size)
+    else:
+        blf.size(0, size, 72)
+    # the panel's margins and a box's, plus the icon's
+    room = context.region.width - (80 + (20 if icon != "NONE" else 0)) * ui_scale
+    # a label doesn't wrap
+    lines = [""]
+    for word in text.split():
+        joined = f"{lines[-1]} {word}".lstrip()
+        if lines[-1] and blf.dimensions(0, joined)[0] > room:
+            lines.append(word)
+        else:
+            lines[-1] = joined
+    col = layout.column(align=True)
+    for index, line in enumerate(lines):
+        col.label(text=line, icon=icon if index == 0 else ("BLANK1" if icon != "NONE" else "NONE"))
+
+
+def _draw_help(layout, context, *sentences: str):
+    box = layout.box().column()
+    for sentence in sentences:
+        _draw_wrapped(box, context, sentence)
+
+
+def _draw_written_file(col, context, path: str):
+    if not path:
+        return
+    file_format = context.scene.hm64_bk64_file_format
+    # a long path loses its middle, not its extension
+    col.label(text=f"Writes {export_file(path, file_format)}", icon="FILE")
+    if names_wrong_target(path, file_format):
+        _draw_wrapped(col, context, f"{BK64_EXPORT_TARGETS[file_format].label} files don't have an extension.", "ERROR")
+
+
+class BK64_SettingsPanel(BK64_Panel):
+    bl_idname = "BK64_PT_settings"
+    bl_label = "Settings"
     bl_order = 0
+    bl_options = set()  # the only one open by default
+
+    def draw_header_preset(self, context):
+        # still in view with the panel folded
+        self.layout.label(text=BK64_EXPORT_TARGETS[context.scene.hm64_bk64_file_format].label)
 
     def draw(self, context):
         col = self.layout.column()
         scene = context.scene
 
-        prop_split(col, scene, "hm64_bk64_file_format", "Format")
+        col.label(text="Export For")
+        col.row().prop(scene, "hm64_bk64_file_format", expand=True)
+        _draw_wrapped(col, context, BK64_EXPORT_TARGETS[scene.hm64_bk64_file_format].description + ".")
+        col.separator()
         prop_split(col, scene, "hm64_bk64_export_path", "Export Folder")
-        prop_split(col, scene, "hm64_bk64_resource_name", "Resource Path")
         prop_split(col, scene, "hm64_bk64_scale", "Blender To BK Scale")
         prop_split(col, scene, "hm64_bk64_anim_scale", "Animation Scale")
+
+        if scene.hm64_bk64_file_format == "O2R":
+            _draw_help(
+                col,
+                context,
+                "Pack the folder with: torch pack <folder> <name>.o2r o2r",
+            )
+
+
+class BK64_ExportModelPanel(BK64_Panel):
+    bl_idname = "BK64_PT_export_model"
+    bl_label = "Model Exporter"
+    bl_order = 1
+
+    def draw(self, context):
+        col = self.layout.column()
+        scene = context.scene
+
+        prop_split(col, scene, "hm64_bk64_resource_name", "Resource Path")
         prop_split(col, scene, "hm64_bk64_rigging", "Rigging")
         prop_split(col, scene, "hm64_bk64_draw_layer", "Default Draw Layer")
 
@@ -88,10 +151,14 @@ class BK64_ExportModelPanel(BK64_Panel):
         sub.prop(scene, "hm64_bk64_mipmap")
         if stored:
             prop_split(col, root, "hm64_bk64_geo_type_raw", "Imported Geo Type")
-            box = col.box().column()
-            box.label(text="This model came in with its own geo type, so the two")
-            box.label(text="boxes above do nothing. Set it to 0 to use them instead.")
+            _draw_help(
+                col,
+                context,
+                "An imported model keeps the geo type it came with, and the two boxes above do nothing. "
+                "Set it to 0 to use them instead.",
+            )
 
+        _draw_written_file(col, context, scene.hm64_bk64_resource_name)
         col.operator(BK64_ExportModel.bl_idname)
 
         # its own box, or the settings above it read as its settings
@@ -102,7 +169,7 @@ class BK64_ExportModelPanel(BK64_Panel):
             prop_split(halves, obj, "hm64_bk64_level_half", "Level Half")
             if obj.hm64_bk64_level_half == "AUTO":
                 if level_half_faces(obj, "OPAQUE") and level_half_faces(obj, "TRANSLUCENT"):
-                    halves.label(text="Its materials read as both, so it goes out cut in two.")
+                    _draw_wrapped(halves, context, "Its materials read as both, so it goes out cut in two.")
                 else:
                     which = "Model B" if in_level_half(obj, "TRANSLUCENT") else "Model A"
                     halves.label(text=f"Its materials read as {which}.")
@@ -117,48 +184,52 @@ class BK64_ExportModelPanel(BK64_Panel):
                         counts[half] += 1
             halves.label(text=f"{counts['OPAQUE']} in Model A, {counts['TRANSLUCENT']} in Model B")
         halves.operator(BK64_ExportLevelHalves.bl_idname)
-        _draw_export_warnings(col, "model")
+        _draw_export_warnings(col, context, "model")
 
-        box = col.box().column()
-        box.label(text="Select the armature, or the mesh for a static model.")
-        box.label(text="Split At Bones needs the mesh cut first, Bind Vertices doesn't.")
-        box.label(text="Level Half picks Model A or B, Export Level Halves writes both.")
-        box.label(text="Geo Type per bone and collision per material are in Properties.")
-        if scene.hm64_bk64_file_format == "O2R":
-            box.label(text="Pack the folder with: torch pack <folder> <name>.o2r o2r")
+        _draw_help(
+            col,
+            context,
+            "Select the armature, or the mesh for a static model.",
+            "Split At Bones needs the mesh cut first, Bind Vertices doesn't.",
+            "Level Half picks Model A or B, Export Level Halves writes both.",
+            "Geo Type per bone and collision per material are in Properties.",
+        )
 
 
 class BK64_ExportAnimationPanel(BK64_Panel):
     bl_idname = "BK64_PT_export_animation"
     bl_label = "Animations"
-    bl_order = 2
+    bl_order = 3
 
     def draw(self, context):
         col = self.layout.column()
         scene = context.scene
 
-        prop_split(col, scene, "hm64_bk64_anim_scale", "Animation Scale")
         prop_split(col, scene, "hm64_bk64_anim_path", "Animation Path")
         col.prop(scene, "hm64_bk64_anim_include_rest")
+        _draw_written_file(col, context, scene.hm64_bk64_anim_path)
         col.operator(BK64_ExportAnimation.bl_idname)
         col.operator(BK64_ExportAllAnimations.bl_idname)
-        _draw_export_warnings(col, "animation")
+        _draw_export_warnings(col, context, "animation")
 
         prop_split(col, scene, "hm64_bk64_anim_import_path", "Animation File")
         col.operator(BK64_ImportAnimation.bl_idname)
 
-        box = col.box().column()
-        box.label(text="Exports the armature's active action, over its own frame range.")
-        box.label(text="Export All Actions writes every action on this rig, named after it.")
-        box.label(text="Format, folder and scale come from the Model Exporter.")
-        box.label(text="Animation Scale must match the model this plays on.")
-        box.label(text="Import puts one on the selected armature, by bone id.")
+        _draw_help(
+            col,
+            context,
+            "Exports the armature's active action, over its frame range.",
+            "Export All Actions writes every action on this rig, named after it.",
+            "Export For, Export Folder and Animation Scale are in Settings.",
+            "Animation Scale must match the model this plays on.",
+            "Import puts one on the selected armature, by bone id.",
+        )
 
 
 class BK64_ImportModelPanel(BK64_Panel):
     bl_idname = "BK64_PT_import_model"
     bl_label = "Model Importer"
-    bl_order = 1
+    bl_order = 2
 
     def draw(self, context):
         col = self.layout.column()
@@ -169,12 +240,15 @@ class BK64_ImportModelPanel(BK64_Panel):
         col.operator(BK64_ImportModel.bl_idname)
         col.operator(BK64_ImportSkeleton.bl_idname)
 
-        box = col.box().column()
-        box.label(text="Import BK Model brings in the mesh, textures and armature.")
-        box.label(text="Import BK Skeleton takes only the bones, ids included, so a")
-        box.label(text="replacement accepts the original's animations.")
-        box.label(text="An o2r model needs its _GEO, _VTX and _tex siblings beside it.")
-        box.label(text="For a level use Import BK Level below, a level is two models.")
+        _draw_help(
+            col,
+            context,
+            "Import BK Model brings in the mesh, textures and armature.",
+            "Import BK Skeleton takes only the bones, ids included, so a replacement accepts the original's "
+            "animations.",
+            "An o2r model needs its _GEO, _VTX and _tex siblings beside it.",
+            "For a level use Import BK Level below, a level is two models.",
+        )
 
         col.separator()
         prop_split(col, scene, "hm64_bk64_level_folder", "Level Folder")
@@ -182,17 +256,19 @@ class BK64_ImportModelPanel(BK64_Panel):
         prop_split(col, scene, "hm64_bk64_level_layer", "Halves")
         col.operator(BK64_ImportLevel.bl_idname)
 
-        box = col.box().column()
-        box.label(text="Import BK Level finds a level by name, so you don't have to")
-        box.label(text="hunt for its ASSET_ file. Unpack bk.o2r and point at the")
-        box.label(text="assets/level folder inside. Each half comes in as its own")
-        box.label(text="object, so the translucent one can be hidden while you work.")
+        _draw_help(
+            col,
+            context,
+            "Import BK Level finds a level by name, so you don't have to hunt for its ASSET_ file. Unpack "
+            "bk.o2r and point at the assets/level folder inside. Each half comes in as a separate object, so the "
+            "translucent one can be hidden while you work.",
+        )
 
 
 class BK64_MeshToolsPanel(BK64_Panel):
     bl_idname = "BK64_PT_mesh_tools"
     bl_label = "Mesh Tools"
-    bl_order = 3
+    bl_order = 4
 
     def draw(self, context):
         col = self.layout.column()
@@ -217,14 +293,17 @@ class BK64_MeshToolsPanel(BK64_Panel):
         prop_split(col, scene, "hm64_bk64_scroll_speed", "Speed")
         col.operator(BK64_AddMeshEffect.bl_idname)
 
-        box = col.box().column()
-        box.label(text="These change the mesh you have selected, not the export.")
-        box.label(text="Restore Stacked Faces reads the Model File in the importer.")
-        box.label(text="Collision Only makes a mesh an invisible floor or wall.")
-        box.label(text="Imported faces ignore slot order until Draw After Imported Layout.")
-        box.label(text="Paint Alpha in gray: white is solid, black is clear.")
-        box.label(text="Pick the faces in edit mode before Add Mesh Effect.")
-        box.label(text="Scroll only moves vertically, and effects only run on a level.")
+        _draw_help(
+            col,
+            context,
+            "These change the mesh you have selected, not the export.",
+            "Restore Stacked Faces reads the Model File in the importer.",
+            "Collision Only makes a mesh an invisible floor or wall.",
+            "Imported faces ignore slot order until Draw After Imported Layout.",
+            "Paint Alpha in gray: white is solid, black is clear.",
+            "Pick the faces in edit mode before Add Mesh Effect.",
+            "Scroll only moves vertically, and effects only run on a level.",
+        )
 
         col.separator()
         radii = col.box().column()
@@ -248,15 +327,22 @@ class BK64_MeshToolsPanel(BK64_Panel):
             # the export measures in the armature's space, so its own transform cancels
             _at, turn, size = root.matrix_world.decompose()
             if any(abs(value - 1.0) > 1e-4 for value in size) or abs(turn.angle) > 1e-4:
-                radii.label(text="The armature's own scale and rotation stay out of the")
-                radii.label(text="file, so they don't move these. Scale the mesh instead.")
+                _draw_wrapped(
+                    radii,
+                    context,
+                    "The armature's scale and rotation stay out of the file, so they don't move these. "
+                    "Scale the mesh instead.",
+                )
         radii.operator(BK64_ShowHitSphere.bl_idname)
         if kept:
             prop_split(radii, root, "hm64_bk64_cull_radius_raw", "Imported Cull Radius")
-        radii.label(text="An actor is hit anywhere inside its hit radius, out from the")
-        radii.label(text="center of the model's box, so one far vertex widens it.")
-        radii.label(text="Cull radius runs from the origin and decides when it leaves")
-        radii.label(text="the screen. Collision only meshes count toward both.")
+        _draw_wrapped(
+            radii,
+            context,
+            "An actor is hit anywhere inside its hit radius, out from the center of the model's box, so one "
+            "far vertex widens it. Cull radius runs from the origin and decides when it leaves the screen. "
+            "Collision only meshes count toward both.",
+        )
 
 
 def _model_meshes(root):
@@ -269,7 +355,7 @@ def _model_meshes(root):
 class BK64_GeoNodesPanel(BK64_Panel):
     bl_idname = "BK64_PT_geo_nodes"
     bl_label = "Geo Nodes"
-    bl_order = 4
+    bl_order = 5
 
     def draw(self, context):
         col = self.layout.column()
@@ -279,7 +365,7 @@ class BK64_GeoNodesPanel(BK64_Panel):
         except Exception:  # a draw callback must never raise
             root = None
         if root is None:
-            col.box().label(text="Select the model to see the nodes it has.")
+            _draw_help(col, context, "Select the model to see the nodes it has.")
 
         levels = layout_detail_levels(stored_layout(root) or []) if root is not None else []
         if levels:
@@ -298,10 +384,15 @@ class BK64_GeoNodesPanel(BK64_Panel):
             aside = [obj for obj in _model_meshes(root) if any(obj.hm64_bk64_view_offset)]
             if aside:
                 step = max(max(abs(value) for value in obj.hm64_bk64_view_offset) for obj in aside)
-                detail.label(text=f"Standing aside up to {step:.2f} for viewing. The export puts them back.")
-            detail.label(text="The model draws one level at a time, by how far away the")
-            detail.label(text="camera is. New geometry in no level draws at every distance.")
-            detail.label(text="Imported geometry keeps its level. Edit Range moves that.")
+                _draw_wrapped(
+                    detail, context, f"Standing aside up to {step:.2f} for viewing. The export puts them back."
+                )
+            _draw_wrapped(
+                detail,
+                context,
+                "The model draws one level at a time, by how far away the camera is. New geometry in no level "
+                "draws at every distance. Imported geometry keeps its level. Edit Range moves that.",
+            )
 
         sorts = col.box().column()
         sorts.label(text="Sorts")
@@ -325,10 +416,12 @@ class BK64_GeoNodesPanel(BK64_Panel):
             if index <= MAX_SORTS:
                 row.prop(root, "hm64_bk64_sort_one_half", index=index - 1, text="Only The Nearer Half")
 
-        sorts.label(text="Fixes translucent faces that draw over each other in the")
-        sorts.label(text="wrong order. Put each side in one half and the game keeps")
-        sorts.label(text="the nearer half in front. Opaque geometry doesn't need it.")
-        sorts.label(text="Fill both halves.")
+        _draw_wrapped(
+            sorts,
+            context,
+            "Fixes translucent faces that draw over each other in the wrong order. Put each side in one half and "
+            "the game keeps the nearer half in front. Opaque geometry doesn't need it. Fill both halves.",
+        )
 
         selectors = layout_selectors(stored_layout(root) or []) if root is not None else []
         if selectors:
@@ -357,8 +450,12 @@ class BK64_GeoNodesPanel(BK64_Panel):
             if elsewhere:
                 states.label(text="Also filled: " + ", ".join(str(appendage) for appendage in elsewhere))
 
-            states.label(text="Game code picks which state draws, so a hand can hold")
-            states.label(text="something or a face can swap. Geometry in no state always draws.")
+            _draw_wrapped(
+                states,
+                context,
+                "Game code picks which state draws, so a hand can hold something or a face can swap. Geometry "
+                "in no state always draws.",
+            )
 
 
 class BK64_BonePanel(BK64_Panel):
@@ -453,6 +550,7 @@ class BK64_MaterialPanel(BK64_Panel):
 
 
 bk64_panel_classes = (
+    BK64_SettingsPanel,
     BK64_ExportModelPanel,
     BK64_ExportAnimationPanel,
     BK64_ImportModelPanel,

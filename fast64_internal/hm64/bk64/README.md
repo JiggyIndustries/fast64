@@ -5,7 +5,8 @@ Imports and exports Banjo-Kazooie models and animations. A model can be written 
 ### Tool Locations (BK64)
 Everything is in the 3D view sidebar under the BK64 tab. Press N if the sidebar is hidden.
 
-- **Model Exporter** writes a model, or a level's two halves together. Format, scale, rigging and the default draw layer are set here.
+- **Settings** picks what to export for, Lighthouse or the decomp, and holds the export folder and both scales.
+- **Model Exporter** writes a model, or a level's two halves together. Rigging and the default draw layer are set here.
 - **Animations** exports the actions on an armature, and imports one onto it.
 - **Model Importer** brings in a model, its skeleton alone, or a whole level picked by name.
 - **Mesh Tools** change the mesh you have selected: Promote Materials To 2 Cycle, Split Mesh At Bones, Weld Bone Seams, Restore Stacked Faces, Select Loose Vertices, Toggle Collision Only, Draw After Imported Layout, Set Up Vertex Paint, Paint Color, Paint Alpha and Add Mesh Effect.
@@ -303,7 +304,7 @@ An actor whose model has a mesh list builds from it the moment it spawns, withou
 Bones come in at their original rest positions, and many sit exactly on their parent. These are still real table entries. Deleting one doesn't merge it into its neighbor, it removes a link from the chain and leaves whichever animation channel addressed that ID moving nothing.
 
 ### Getting It Into The Game
-Format sets what is written, for animations as well as models. O2R writes the resource family described above, for the HarbourMasters ports. BK Model Binary writes a single `.bin` in the game's own format, which the ROM hacking tools read.
+Export For, in Settings, sets what is written, for animations as well as models. Lighthouse (O2R) writes the resource family described above, for the HarbourMasters ports. Decomp / ROM (.bin) writes a single `.bin` in the N64 game's format, which the decomp and the ROM hacking tools read. O2R files don't have an extension. Renaming one to `.bin` doesn't make it a ROM file, and the N64 game misreads it badly enough to corrupt memory. Each export panel shows the file it's about to write above its Export button.
 
 Textures are written differently for a `.bin`, because nothing outside the game reproduces the game's own shading. Fast64 materials keep their color in the light and let the combiner fold it into the texture. For a `.bin` the export bakes that fold into the pixels and leaves the vertex color neutral. Both of the shaded-texture setups Fast64 writes are handled: a flat tint, and the decal setup where the texture's alpha picks between a base color and the detail painted over it. A material that combines them some other way keeps its texture and vertex color unchanged.
 

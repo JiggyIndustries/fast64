@@ -64,7 +64,7 @@ from .bk64_model import (
     select_loose_vertices,
     split_mesh_at_bones,
 )
-from .bk64_properties import BK64_Settings
+from .bk64_properties import BK64_EXPORT_TARGETS, BK64_Settings, export_file, names_wrong_target
 from .bk64_skeleton import bone_space_matrix, create_armature_from_bones, read_bone_table
 
 
@@ -147,6 +147,21 @@ def report_warnings(operator, warnings, done: str, panel=None):
     operator.report({"WARNING"}, f"{done.rstrip('.')}. {counted} {where}.")
 
 
+def _write_export(settings, export_dir: str, path: str, data: bytes) -> str:
+    """Writes one resource and returns its file name, extension included"""
+    if names_wrong_target(path, settings.file_format):
+        settings.warnings.append(
+            f"'{path}' ends in .bin, but {settings.target.label} files don't have an extension. "
+            f"For the decomp, set Export For to {BK64_EXPORT_TARGETS['BIN'].label} in Settings."
+        )
+    name = export_file(path, settings.file_format)
+    full_path = os.path.join(export_dir, name)
+    os.makedirs(os.path.dirname(full_path) or ".", exist_ok=True)
+    with open(full_path, "wb") as file:
+        file.write(data)
+    return name
+
+
 class BK64_ExportModel(Operator):
     bl_idname = "scene.hm64_bk64_export_model"
     bl_label = "Export BK Model"
@@ -173,21 +188,16 @@ class BK64_ExportModel(Operator):
                 png_folder = export_dir if scene.saveTextures else None
                 resources = export_bk64_model(context, root_obj, settings, shapes, collision_only, png_folder)
 
-                extension = ".bin" if settings.file_format == "BIN" else ""
-                for suffix, data in resources.items():
-                    path = os.path.join(export_dir, settings.name + suffix + extension)
-                    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-                    with open(path, "wb") as file:
-                        file.write(data)
+                written = [
+                    _write_export(settings, export_dir, settings.name + suffix, data)
+                    for suffix, data in resources.items()
+                ]
 
+                siblings = f" and {len(written) - 1} sibling resources" if len(written) > 1 else ""
                 report_warnings(
                     self,
                     settings.warnings,
-                    (
-                        f"Exported {settings.name} and {len(resources) - 1} sibling resources to {export_dir}"
-                        if len(resources) > 1
-                        else f"Exported {settings.name}{extension} to {export_dir}"
-                    ),
+                    f"Exported {written[0]}{siblings} for {settings.target.label} to {export_dir}",
                     "model",
                 )
             return {"FINISHED"}
@@ -255,7 +265,6 @@ class BK64_ExportLevelHalves(Operator):
                     upgrade_chunk_tags(obj.data)
 
                 base_name, written, blanked = settings.name, [], []
-                extension = ".bin" if settings.file_format == "BIN" else ""
                 paths = bk64_level_half_paths(base_name)
 
                 for half, suffix in LEVEL_HALVES:
@@ -290,17 +299,19 @@ class BK64_ExportLevelHalves(Operator):
                     collision_only = read_collision_only(context, holder, settings.scale)
                     png_folder = export_dir if scene.saveTextures else None
                     resources = export_bk64_model(context, holder, settings, shapes, collision_only, png_folder)
-                    for res_suffix, data in resources.items():
-                        path = os.path.join(export_dir, settings.name + res_suffix + extension)
-                        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-                        with open(path, "wb") as file:
-                            file.write(data)
-                    written.append(settings.name)
+                    files = [
+                        _write_export(settings, export_dir, settings.name + res_suffix, data)
+                        for res_suffix, data in resources.items()
+                    ]
+                    written.append(files[0])
 
                 settings.name = base_name
                 note = f" {' and '.join(blanked)} had no geometry and went out blank." if blanked else ""
                 report_warnings(
-                    self, settings.warnings, f"Exported {' and '.join(written)} to {export_dir}.{note}", "model"
+                    self,
+                    settings.warnings,
+                    f"Exported {' and '.join(written)} for {settings.target.label} to {export_dir}.{note}",
+                    "model",
                 )
             return {"FINISHED"}
 
@@ -338,14 +349,13 @@ class BK64_ExportAnimation(Operator):
                     raise PluginError("Set an animation path first, e.g. assets/anim/myanim.")
 
                 data = export_bk64_animation(context, root_obj, settings)
-                extension = ".bin" if settings.file_format == "BIN" else ""
-                path = os.path.join(export_dir, settings.anim_path + extension)
-                os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-                with open(path, "wb") as file:
-                    file.write(data)
+                name = _write_export(settings, export_dir, settings.anim_path, data)
 
                 report_warnings(
-                    self, settings.warnings, f"Exported {settings.anim_path}{extension} to {export_dir}", "animation"
+                    self,
+                    settings.warnings,
+                    f"Exported {name} for {settings.target.label} to {export_dir}",
+                    "animation",
                 )
             return {"FINISHED"}
 
@@ -381,7 +391,6 @@ class BK64_ExportAllAnimations(Operator):
 
                 # each animation is its own asset, landing beside the one named above
                 folder = os.path.dirname(settings.anim_path)
-                extension = ".bin" if settings.file_format == "BIN" else ""
                 armature_obj.animation_data_create()
                 restore = armature_obj.animation_data.action
 
@@ -390,10 +399,7 @@ class BK64_ExportAllAnimations(Operator):
                     for action in actions:
                         armature_obj.animation_data.action = action
                         data = export_bk64_animation(context, armature_obj, settings)
-                        path = os.path.join(export_dir, folder, action.name + extension)
-                        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-                        with open(path, "wb") as file:
-                            file.write(data)
+                        _write_export(settings, export_dir, os.path.join(folder, action.name), data)
                         written.append(action.name)
                 finally:
                     armature_obj.animation_data.action = restore
@@ -401,7 +407,7 @@ class BK64_ExportAllAnimations(Operator):
                 report_warnings(
                     self,
                     settings.warnings,
-                    f"Exported {len(written)} actions to {os.path.join(export_dir, folder)}",
+                    f"Exported {len(written)} actions for {settings.target.label} to {os.path.join(export_dir, folder)}",
                     "animation",
                 )
             return {"FINISHED"}

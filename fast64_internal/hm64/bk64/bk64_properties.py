@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import NamedTuple
+
 import bpy
 import mathutils
 from bpy.props import (
@@ -86,10 +88,32 @@ bk64_rigging_enum = (
     ("BIND", "Bind Vertices", "The mesh stays whole and each vertex follows its own bone"),
 )
 
-bk64_file_format_enum = (
-    ("O2R", "O2R", "Resource family for the HarbourMasters ports, packed with torch"),
-    ("BIN", "BK Model Binary", "One .bin in the game's own format, for the ROM hacking tools"),
-)
+
+class BK64ExportTarget(NamedTuple):
+    label: str
+    description: str
+    extension: str
+
+
+# every label, tooltip and file extension for a target comes from here
+BK64_EXPORT_TARGETS = {
+    "O2R": BK64ExportTarget("Lighthouse (O2R)", "Loose resources, packed into an .o2r with torch", ""),
+    "BIN": BK64ExportTarget("Decomp / ROM (.bin)", "One file per asset, in the N64 game's format", ".bin"),
+}
+
+bk64_file_format_enum = tuple((key, target.label, target.description) for key, target in BK64_EXPORT_TARGETS.items())
+
+
+def export_file(path: str, file_format: str) -> str:
+    """The file a resource path is written to for this target"""
+    extension = BK64_EXPORT_TARGETS[file_format].extension
+    return path if extension and path.lower().endswith(extension) else path + extension
+
+
+def names_wrong_target(path: str, file_format: str) -> bool:
+    # an O2R resource renamed .bin reads as garbage to the N64 game
+    return not BK64_EXPORT_TARGETS[file_format].extension and path.lower().endswith(".bin")
+
 
 bk64_level_half_enum = (
     ("AUTO", "From Materials", "Each material picks its half. An object using both is cut along them"),
@@ -150,6 +174,10 @@ class BK64_Settings:
         self.anim_path = scene.hm64_bk64_anim_path
         self.anim_include_rest = scene.hm64_bk64_anim_include_rest
         self.bone_length = scene.hm64_bk64_import_bone_length
+
+    @property
+    def target(self) -> BK64ExportTarget:
+        return BK64_EXPORT_TARGETS[self.file_format]
 
     def rendermode_entry(self, draw_layer: str):
         # None for the layer that sets no render mode at all
@@ -322,10 +350,10 @@ def bk64_properties_register():
         description="Adds smaller copies of 32x32 RGBA16 textures to materials that blend Texture 0 and 1. O2R only",
     )
     bpy.types.Scene.hm64_bk64_file_format = EnumProperty(
-        name="Format",
+        name="Export For",
         items=bk64_file_format_enum,
         default="O2R",
-        description="An o2r resource family, or a single .bin for the ROM hacking tools",
+        description="What the models and animations are exported for",
     )
     bpy.types.Scene.hm64_bk64_rigging = EnumProperty(
         name="Rigging",
