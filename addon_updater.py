@@ -644,11 +644,8 @@ class SingletonUpdater:
         os.rename(tempdest, self._addon_root)
 
         self._json["backup_date"] = ""
-        self._json["just_restored"] = True
         self._json["just_updated"] = True
         self.save_updater_json()
-
-        self.reload_addon()
 
     def unpack_staged_zip(self, clean=False):
         """Unzip the downloaded file, and validate contents"""
@@ -751,7 +748,6 @@ class SingletonUpdater:
         # reloading within same blender session.
         self._json["just_updated"] = True
         self.save_updater_json()
-        self.reload_addon()
         self._update_ready = False
         return 0
 
@@ -870,9 +866,6 @@ class SingletonUpdater:
                      "consider manually removing ") + staging_path
             self.print_verbose(error)
             self.print_trace()
-
-    def reload_addon(self):
-        print("Restart blender to reload addon and complete update")
 
     # -------------------------------------------------------------------------
     # Other non-api functions and setups
@@ -1208,7 +1201,6 @@ class SingletonUpdater:
                 "backup_date": "",
                 "update_ready": False,
                 "ignore": False,
-                "just_restored": False,
                 "just_updated": False,
                 "version_text": dict()
             }
@@ -1250,7 +1242,6 @@ class SingletonUpdater:
         self.save_updater_json()
 
     def json_reset_restore(self):
-        self._json["just_restored"] = False
         self._json["update_ready"] = False
         self._json["version_text"] = dict()
         self.save_updater_json()

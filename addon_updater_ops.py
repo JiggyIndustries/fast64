@@ -22,8 +22,10 @@ Implements draw calls, popups, and operators that use the addon_updater.
 """
 
 import os
+import sys
 import traceback
 
+import addon_utils
 import bpy
 from bpy.app.handlers import persistent
 
@@ -513,10 +515,10 @@ class AddonUpdaterInstallManually(bpy.types.Operator):
         return {'FINISHED'}
 
 
-class AddonUpdaterUpdatedSuccessful(bpy.types.Operator):
-    """Addon in place, popup telling user it completed or what went wrong"""
+class AddonUpdaterInstallError(bpy.types.Operator):
+    """Popup telling the user what went wrong"""
     bl_label = "Installation Report"
-    bl_idname = updater.addon + ".updater_update_successful"
+    bl_idname = updater.addon + ".updater_install_error"
     bl_description = "Update installation response"
     bl_options = {'REGISTER', 'INTERNAL', 'UNDO'}
 
@@ -536,44 +538,20 @@ class AddonUpdaterUpdatedSuccessful(bpy.types.Operator):
             layout.label(text="Updater error")
             return
 
-        saved = updater.json
-        if self.error != "":
-            col = layout.column()
-            col.scale_y = 0.7
-            col.label(text="Error occurred, did not install", icon="ERROR")
-            if updater.error_msg:
-                msg = updater.error_msg
-            else:
-                msg = self.error
-            col.label(text=str(msg), icon="BLANK1")
-            rw = col.row()
-            rw.scale_y = 2
-            rw.operator(
-                "wm.url_open",
-                text="Click for manual download.",
-                icon="BLANK1").url = updater.website
+        col = layout.column()
+        col.scale_y = 0.7
+        col.label(text="Error occurred, did not install", icon="ERROR")
+        if updater.error_msg:
+            msg = updater.error_msg
         else:
-            # Tell user to restart blender after an update/restore!
-            if "just_restored" in saved and saved["just_restored"]:
-                col = layout.column()
-                col.label(text="Addon restored", icon="RECOVER_LAST")
-                alert_row = col.row()
-                alert_row.alert = True
-                alert_row.operator(
-                    "wm.quit_blender",
-                    text="Restart blender to reload",
-                    icon="BLANK1")
-                updater.json_reset_restore()
-            else:
-                col = layout.column()
-                col.label(
-                    text="Addon successfully installed", icon="FILE_TICK")
-                alert_row = col.row()
-                alert_row.alert = True
-                alert_row.operator(
-                    "wm.quit_blender",
-                    text="Restart blender to reload",
-                    icon="BLANK1")
+            msg = self.error
+        col.label(text=str(msg), icon="BLANK1")
+        rw = col.row()
+        rw.scale_y = 2
+        rw.operator(
+            "wm.url_open",
+            text="Click for manual download.",
+            icon="BLANK1").url = updater.website
 
     def execute(self, context):
         return {'FINISHED'}
@@ -598,6 +576,7 @@ class AddonUpdaterRestoreBackup(bpy.types.Operator):
         if updater.invalid_updater:
             return {'CANCELLED'}
         updater.restore_backup()
+        bpy.app.timers.register(lambda: reload_addon(restored=True), first_interval=0.1)
         return {'FINISHED'}
 
 
@@ -725,15 +704,32 @@ def post_update_callback(module_name, res=None):
     if res is None:
         updater.print_verbose(
             "{} updater: Running post update callback".format(updater.addon))
-
-        atr = AddonUpdaterUpdatedSuccessful.bl_idname.split(".")
-        getattr(getattr(bpy.ops, atr[0]), atr[1])('INVOKE_DEFAULT')
+        # not inside the operator that installed it, which the reload unregisters
+        bpy.app.timers.register(reload_addon, first_interval=0.1)
     else:
         # Some kind of error occurred and it was unable to install, offer
         # manual download instead.
-        atr = AddonUpdaterUpdatedSuccessful.bl_idname.split(".")
+        atr = AddonUpdaterInstallError.bl_idname.split(".")
         getattr(getattr(bpy.ops, atr[0]), atr[1])('INVOKE_DEFAULT', error=res)
     return
+
+
+def reload_addon(restored=False):
+    addon_utils.disable(__package__, default_set=False)
+    # Blender's reload only re-imports __init__.py, and every other module would keep the old code
+    for name in [name for name in sys.modules if name == __package__ or name.startswith(__package__ + ".")]:
+        del sys.modules[name]
+    addon_utils.modules_refresh()
+    if addon_utils.enable(__package__, default_set=False) is None:
+        title, icon = "The update didn't load. The console has the error", "ERROR"
+    elif restored:
+        title, icon = "Restored the previous build", "RECOVER_LAST"
+    else:
+        build = sys.modules[__package__ + ".addon_updater_ops"].BUILD_NUMBER
+        title, icon = f"Updated to build {build}", "FILE_TICK"
+    wm = bpy.context.window_manager
+    with bpy.context.temp_override(window=wm.windows[0]):
+        wm.popup_menu(lambda menu, context: None, title=title, icon=icon)
 
 
 def ui_refresh(update_status):
@@ -799,20 +795,6 @@ def update_notice_box_ui(self, context):
     if updater.invalid_updater:
         return
 
-    saved_state = updater.json
-    if "just_updated" in saved_state and saved_state["just_updated"]:
-        layout = self.layout
-        box = layout.box()
-        col = box.column()
-        alert_row = col.row()
-        alert_row.alert = True
-        alert_row.operator(
-            "wm.quit_blender",
-            text="Restart blender",
-            icon="ERROR")
-        col.label(text="to complete update")
-        return
-
     # If user pressed ignore, don't draw the box.
     if "ignore" in updater.json and updater.json["ignore"]:
         return
@@ -874,15 +856,6 @@ def update_settings_ui(self, context, element=None):
     # auto-update settings
     element.label(text="Updater Settings")
     row = element.row()
-
-    # special case to tell user to restart blender
-    saved_state = updater.json
-    if "just_updated" in saved_state and saved_state["just_updated"]:
-        row.alert = True
-        row.operator("wm.quit_blender",
-                     text="Restart blender to complete update",
-                     icon="ERROR")
-        return
 
     split = row.split(factor=0.5)
     sub_col = split.column()
@@ -1050,7 +1023,7 @@ classes = (
     AddonUpdaterUpdateTarget,
     AddonUpdaterTryMR,
     AddonUpdaterInstallManually,
-    AddonUpdaterUpdatedSuccessful,
+    AddonUpdaterInstallError,
     AddonUpdaterRestoreBackup,
     AddonUpdaterIgnore,
     AddonUpdaterEndBackground
@@ -1097,6 +1070,8 @@ def register():
 def unregister():
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)
+    if updater_run_install_popup_handler in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.remove(updater_run_install_popup_handler)
 
     # Clear global vars since they may persist if not restarting blender.
     updater.clear_state()  # Clear internal vars, avoids reloading oddities.
