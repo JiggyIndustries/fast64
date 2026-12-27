@@ -1,5 +1,5 @@
 from pathlib import Path
-import bpy, random, string, os, math, traceback, os, mathutils, ast, operator, inspect
+import bpy, os, math, traceback, mathutils, inspect
 from math import pi, ceil
 from mathutils import *
 
@@ -95,17 +95,6 @@ def log2iRoundUp(n):
 
 def roundDownToPowerOf2(n):
     return 1 << log2iRoundDown(n)
-
-
-def roundUpToPowerOf2(n):
-    return 1 << log2iRoundUp(n)
-
-
-def readFile(filepath):
-    datafile = open(filepath, "r", newline="\n", encoding="utf-8")
-    data = datafile.read()
-    datafile.close()
-    return data
 
 
 def setActiveObject(obj: bpy.types.Object):
@@ -370,21 +359,6 @@ def cast_integer(value: int, bits: int, signed: bool):
 to_s16 = lambda x: cast_integer(round(x), 16, True)
 
 
-def int_from_s16(value: int) -> int:
-    value &= 0xFFFF
-    if value >= 0x8000:
-        value -= 0x10000
-    return value
-
-
-def int_from_s16_str(value: str) -> int:
-    return int_from_s16(int(value, 0))
-
-
-def float_from_u16_str(value: str) -> float:
-    return float(int(value, 0)) / (2**16)
-
-
 def raisePluginError(operator, exception):
     print(traceback.format_exc())
     if bpy.context.scene.fullTraceback:
@@ -409,36 +383,6 @@ def attemptModifierApply(modifier):
     # bpy.context.view_layer.objects.active = obj
 
 
-def applyRotation(objs: Iterable[Object], angle: float, axis: str):
-    """Each object will only apply this rotation once"""
-    rot_mat = Matrix.Rotation(angle, 4, axis).inverted()
-
-    objs = set(objs)
-    for obj in objs:
-        # rotate object
-        obj.matrix_world = rot_mat @ obj.matrix_world
-        bpy.context.view_layer.update()
-
-        original_basis = obj.matrix_basis.copy()
-        local_loc = original_basis.translation.copy()
-
-        bake_matrix = original_basis.copy()
-        # don´t apply translation to the mesh
-        bake_matrix.translation = (0, 0, 0)
-        obj.matrix_basis = Matrix.Translation(local_loc)
-
-        # apply transformations
-        if obj.data is not None:
-            if hasattr(obj.data, "transform"):
-                obj.data.transform(bake_matrix)
-            if hasattr(obj.data, "update"):
-                obj.data.update()
-
-        for child in obj.children:  # apply the same matrix we applied to the mesh to the children's transforms
-            child.matrix_local = bake_matrix @ child.matrix_local
-        bpy.context.view_layer.update()
-
-
 def getObjectQuaternion(obj):
     if obj.rotation_mode == "QUATERNION":
         rotation = mathutils.Quaternion(obj.rotation_quaternion)
@@ -447,11 +391,6 @@ def getObjectQuaternion(obj):
     else:
         rotation = mathutils.Euler(obj.rotation_euler, obj.rotation_mode).to_quaternion()
     return rotation
-
-
-def tempName(name):
-    letters = string.digits
-    return name + "_temp" + "".join(random.choice(letters) for i in range(10))
 
 
 def enum_label_split(layout, name, data, prop, enumItems):
@@ -738,11 +677,6 @@ def unpackNormalS8(packedNormal: int) -> Tuple[int, int, int]:
     return x, y, z
 
 
-def unpackNormal(packedNormal: int) -> Vector:
-    # Convert constant-L1 norm to standard L2 norm
-    return Vector(unpackNormalS8(packedNormal)).normalized()
-
-
 def packNormal(normal: Vector) -> int:
     if bpy.context.scene.packed_normals_algorithm == "565":
 
@@ -790,25 +724,8 @@ def getRgbNormalSettings(f3d_mat: "F3DMaterialProperty") -> Tuple[bool, bool, bo
     return has_rgb, has_normal, has_packed_normals
 
 
-def byteMask(data, offset, amount):
-    return bitMask(data, offset * 8, amount * 8)
-
-
-def bitMask(data, offset, amount):
-    return (~(-1 << amount) << offset & data) >> offset
-
-
 def is_bit_active(x: int, index: int):
     return ((x >> index) & 1) == 1
-
-
-def read16bitRGBA(data):
-    r = bitMask(data, 11, 5) / ((2**5) - 1)
-    g = bitMask(data, 6, 5) / ((2**5) - 1)
-    b = bitMask(data, 1, 5) / ((2**5) - 1)
-    a = bitMask(data, 0, 1) / ((2**1) - 1)
-
-    return [r, g, b, a]
 
 
 def get_blender_to_game_scale(context):
@@ -849,25 +766,6 @@ def getTextureSuffixFromFormat(texFmt: str, ciFmt: str | None, isPalette: bool):
             fmtName = texFmt
 
     return fmtName.lower()
-
-
-binOps = {
-    ast.Add: operator.add,
-    ast.Sub: operator.sub,
-    ast.Mult: operator.mul,
-    ast.Div: operator.truediv,
-    ast.Mod: operator.mod,
-    ast.LShift: operator.lshift,
-    ast.RShift: operator.rshift,
-    ast.RShift: operator.rshift,
-    ast.BitOr: operator.or_,
-    ast.BitAnd: operator.and_,
-    ast.BitXor: operator.xor,
-    ast.Pow: operator.pow,
-    ast.FloorDiv: operator.floordiv,
-    ast.USub: operator.neg,
-    ast.UAdd: lambda a: a,
-}
 
 
 def prop_group_to_json(prop_group, blacklist: list[str] = None, whitelist: list[str] = None):
