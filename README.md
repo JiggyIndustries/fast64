@@ -11,7 +11,7 @@ This is a Blender plugin that imports and exports Banjo-Kazooie models and anima
 
 Make sure to save often, as this plugin is prone to crashing when creating materials / undoing material creation. [This is a Blender issue](https://developer.blender.org/T70574).
 
-Fast64 (BK64) installs updates from this repo's releases. Check for one under its entry in Edit -> Preferences -> Add-Ons.
+Fast64 (BK64) installs updates from this repo's releases. Check for one under its entry in Edit -> Preferences -> Add-Ons. It also checks once a week, when a Fast64 panel opens.
 
 ### Credits
 Thanks to anonymous_moose, Cheezepin, Rovert, and especially InTheBeef for testing.
