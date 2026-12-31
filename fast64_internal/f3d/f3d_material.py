@@ -1980,23 +1980,18 @@ def get_optimal_format(tex: bpy.types.Image | None, prefer_rgba_over_ci: bool):
     if n_size > 8192:  # Image is too big
         return "RGBA16"
 
-    is_greyscale, has_alpha_1_bit, has_alpha_4_bit, rgba_colors = get_color_info_from_tex(tex)
+    is_greyscale, _, has_alpha_4_bit, rgba_colors = get_color_info_from_tex(tex)
 
     if is_greyscale:
-        if n_size > 4096:
-            if has_alpha_1_bit:
-                return "IA4"
-            return "I4"
-
-        if has_alpha_4_bit:
+        if len(rgba_colors) <= 16 and not has_alpha_4_bit:
+            return "CI4"
+        if n_size <= 4096:
             return "IA8"
 
-        return "I8"
-    else:
-        if len(rgba_colors) <= 16 and (not prefer_rgba_over_ci or n_size > 2048):
-            return "CI4"
-        if not prefer_rgba_over_ci and len(rgba_colors) <= 256:
-            return "CI8"
+    if len(rgba_colors) <= 16 and (not prefer_rgba_over_ci or n_size > 2048):
+        return "CI4"
+    if not prefer_rgba_over_ci and len(rgba_colors) <= 256:
+        return "CI8"
 
     return "RGBA16"
 
