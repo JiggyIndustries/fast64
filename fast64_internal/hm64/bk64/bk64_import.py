@@ -20,6 +20,7 @@ from ...f3d.f3d_material import (
 )
 from ...utility import PluginError, gammaInverse, gammaInverseValue
 from .bk64_constants import (
+    BIN_TEX_FORMATS,
     BK_PALETTE_SIZE,
     BK_TEX_BITS,
     BK_TEX_TYPE,
@@ -894,22 +895,10 @@ def _decode(pixels: bytes, otex_format: str, width: int, height: int, palette: b
         for index in range(width * height):
             r, g, b, a = struct.unpack_from(">BBBB", pixels, index * 4)
             colors.append((r / 255.0, g / 255.0, b / 255.0, a / 255.0))
-    elif otex_format in ("I4", "I8", "IA4", "IA8", "IA16"):
+    elif otex_format == "IA8":
         for index in range(width * height):
-            if otex_format == "I4":
-                nibble = (pixels[index // 2] >> 4) if index % 2 == 0 else (pixels[index // 2] & 0xF)
-                gray, alpha = nibble / 15.0, 1.0
-            elif otex_format == "I8":
-                gray, alpha = pixels[index] / 255.0, 1.0
-            elif otex_format == "IA4":
-                nibble = (pixels[index // 2] >> 4) if index % 2 == 0 else (pixels[index // 2] & 0xF)
-                gray, alpha = (nibble >> 1) / 7.0, float(nibble & 1)
-            elif otex_format == "IA8":
-                byte = pixels[index]
-                gray, alpha = (byte >> 4) / 15.0, (byte & 0xF) / 15.0
-            else:
-                value = struct.unpack_from(">H", pixels, index * 2)[0]
-                gray, alpha = (value >> 8) / 255.0, (value & 0xFF) / 255.0
+            byte = pixels[index]
+            gray, alpha = (byte >> 4) / 15.0, (byte & 0xF) / 15.0
             colors.append((gray, gray, gray, alpha))
     else:
         raise PluginError(f"Texture format {otex_format} can't be read back.")
@@ -957,7 +946,7 @@ def _load_textures(folder: str, base: str, blob: bytes, palettes, used, mip_used
             kind, width, height, size = struct.unpack_from("<IIII", data, 0x40)
             flags, h_scale, v_scale, pixels_at = 0, 1.0, 1.0, 0x50
         otex_format = OTEX_FORMAT.get(kind)
-        if otex_format is None:
+        if otex_format not in BIN_TEX_FORMATS:
             raise PluginError(f"'{os.path.basename(path)}' has texture type {kind}, which BK doesn't use.")
 
         palette = b""

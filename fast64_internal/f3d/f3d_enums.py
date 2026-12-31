@@ -331,22 +331,19 @@ enumRenderModesCycle2 = [
     ("G_RM_OPA_SURF2", "Opaque (No AA, No ZBuf)", "G_RM_OPA_SURF2"),
 ]
 
+# BK and BT's texture types. A .blend stores the number, each item's place
+# in the list before I4, I8, IA4 and IA16 came out
 enumTexFormat = [
-    ("I4", "Intensity 4-bit", "Intensity 4-bit"),
-    ("I8", "Intensity 8-bit", "Intensity 8-bit"),
-    ("IA4", "Intensity Alpha 4-bit", "Intensity Alpha 4-bit"),
-    ("IA8", "Intensity Alpha 8-bit", "Intensity Alpha 8-bit"),
-    ("IA16", "Intensity Alpha 16-bit", "Intensity Alpha 16-bit"),
-    ("CI4", "Color Index 4-bit", "Color Index 4-bit"),
-    ("CI8", "Color Index 8-bit", "Color Index 8-bit"),
-    ("RGBA16", "RGBA 16-bit", "RGBA 16-bit"),
-    ("RGBA32", "RGBA 32-bit", "RGBA 32-bit"),
+    ("IA8", "Intensity Alpha 8-bit", "Intensity Alpha 8-bit", 3),
+    ("CI4", "Color Index 4-bit", "Color Index 4-bit", 5),
+    ("CI8", "Color Index 8-bit", "Color Index 8-bit", 6),
+    ("RGBA16", "RGBA 16-bit", "RGBA 16-bit", 7),
+    ("RGBA32", "RGBA 32-bit", "RGBA 32-bit", 8),
     # ('YUV16','YUV 16-bit', 'YUV 16-bit'),
 ]
 
 enumCIFormat = [
     ("RGBA16", "RGBA 16-bit", "RGBA 16-bit"),
-    ("IA16", "Intensity Alpha 16-bit", "Intensity Alpha 16-bit"),
 ]
 
 enumTexUV = [

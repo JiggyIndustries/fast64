@@ -2217,6 +2217,27 @@ def has_f3d_nodes(material: Material):
     return "Material Output F3D" in material.node_tree.nodes
 
 
+# I4, I8, IA4 and IA16 by their stored number, each to the format of the same size
+DROPPED_TEX_FORMATS = {0: "CI4", 1: "IA8", 2: "CI4", 4: "RGBA16"}
+
+
+def replace_dropped_tex_formats(material: bpy.types.Material):
+    textures = [
+        tex
+        for tex in (material.f3d_mat.tex0, material.f3d_mat.tex1)
+        if tex.get("tex_format") in DROPPED_TEX_FORMATS or tex.get("ci_format")  # IA16
+    ]
+    if not textures:
+        return
+    with F3DMaterial_UpdateLock(material) as material:
+        if not material:
+            return
+        for tex in textures:
+            tex.tex_format = DROPPED_TEX_FORMATS.get(tex.get("tex_format"), tex.tex_format)
+            tex.ci_format = "RGBA16"
+        update_tex_values_manual(material, bpy.context)
+
+
 @persistent
 def load_handler(dummy):
     logger.info("Checking for base F3D material library.")
@@ -2239,6 +2260,7 @@ def load_handler(dummy):
     for mat in bpy.data.materials:
         if mat is not None and mat.use_nodes and mat.is_f3d:
             rendermode_preset_to_advanced(mat)
+            replace_dropped_tex_formats(mat)
 
 
 SCENE_PROPERTIES_VERSION = 2
@@ -2974,8 +2996,6 @@ def ui_image(
             tmemUsageUI(prop_input, textureProp)
 
         prop_split(prop_input, textureProp, "tex_format", name="Format")
-        if textureProp.tex_format[:2] == "CI":
-            prop_split(prop_input, textureProp, "ci_format", name="CI Format")
 
         if not isLarge:
             if width > 0 and height > 0:
